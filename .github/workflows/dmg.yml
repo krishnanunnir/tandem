@@ -1,7 +1,8 @@
 name: Build macOS DMG
 
-# Run from the Actions tab (or the API) to build Tandem's macOS disk images without
-# publishing a release. The DMGs are attached to the run as an artifact.
+# Builds Tandem's macOS disk images without publishing a release; the DMGs are
+# attached to the run as an artifact. Start it from the Actions tab, or push to main
+# with "[build dmg]" in the commit message.
 #
 # Signed and notarized when these secrets exist, unsigned otherwise:
 #   CSC_LINK, CSC_KEY_PASSWORD (Developer ID .p12, base64),
@@ -9,9 +10,12 @@ name: Build macOS DMG
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 jobs:
   dmg:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build dmg]')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
