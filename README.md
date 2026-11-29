@@ -1,96 +1,119 @@
 # Harness
 
-A fast, local, Claude Code desktop–style workspace for the
-[pi coding agent](https://github.com/earendil-works/pi). pi does the agent
-work (models, tools, sessions, compaction, extensions); Harness adds a polished
-UI and a **permission layer pi doesn't have**: every tool call is checked and,
-when needed, paused until you approve it.
+A fast, local-first desktop workspace for the [pi coding agent](https://github.com/earendil-works/pi),
+in the style of the Claude Code desktop app. **pi** runs the agent: models, tools, sessions, compaction,
+skills and extensions. Harness adds the desktop app around it, plus a security layer pi doesn't
+have: every tool call passes a permission policy and runs inside a Rust sandbox that confines it to
+your project.
 
-![Harness, dark](docs/screenshot-dark.png)
+![Harness desktop: transcript with the Work Panel showing git changes](docs/screenshot-dark.png)
 
-![Permission prompt, light](docs/screenshot-light.png)
-
-## Quick start
-
-```bash
-npm install
-npm run demo            # offline demo model, no API key needed
-npm start -- ~/code/my-project          # real models
-npm start -- ~/code/my-project --app    # chromeless app window (Chrome/Edge/Chromium)
-npm run desktop -- ~/code/my-project    # Electron app (apps/desktop); add --demo for the offline model
-```
-
-Desktop app (`apps/desktop`): `npm run build:desktop` type-checks and bundles the Electron
-main/preload and the sidecar (`dist/sidecar.mjs`, run under Electron's Node). Tests:
-`npm -w @harness/desktop test` (bridge against the real bundled sidecar) and
-`xvfb-run -a npm -w @harness/desktop run test:e2e` (Playwright drives the real app).
-`HARNESS_SIDECAR_DEV=1` runs the sidecar from TypeScript sources with system Node instead.
-
-Requires Node ≥ 22.19 (Node runs the TypeScript sources directly, so there's no build step).
-Add an API key in **Settings → Models & keys**, or set `ANTHROPIC_API_KEY`,
-`OPENAI_API_KEY`, etc. Credentials, models and sessions are shared with the pi CLI
-(`~/.pi/agent`), so anything you set up in pi works here, and the reverse.
-
-`npm link` installs a `harness` command: `harness [folder] [--port N] [--demo] [--offline] [--trust] [--app] [--no-open]`.
-
-## Features
-
-**Agent (pi underneath)**
-- Streaming answers and visible thinking, with a thinking-level control per model
-- Every pi provider and model (Anthropic, OpenAI, Google, Bedrock, OpenRouter, local…), switchable mid-session (`⌘M`)
-- Steer the current turn (`⌘Enter`) or queue follow-ups (`Enter` while it works); `Esc` interrupts
-- Context meter, manual and automatic compaction
-- pi sessions: list, search, resume, rename, and **rewind** to an earlier message to branch from it
-- Your pi prompt templates and skills work as `/name` commands
-
-**Permissions (Harness)**
-- Four modes, cycled with `Shift+Tab`:
-  - *Ask before edits*: reads run freely; edits and commands ask
-  - *Accept edits*: edits inside the project run; commands ask
-  - *Plan mode*: read-only; the agent proposes a plan, and you approve it before anything changes
-  - *Bypass*: nothing asks (must be picked explicitly; shows a warning banner)
-- Prompts show the exact command or diff: `1` Yes · `2` don't ask again this session ·
-  `3` always allow in this project · `Esc` No, or type instructions to decline with feedback
-- Always protected (outside bypass): paths outside the project, including symlink
-  escapes; writes to `.git`, `.env*`, SSH keys and credential files. Risky shell commands
-  (`rm -rf`, `sudo`, `curl | sh`, force pushes…) are flagged and can never be always-allowed.
-- Compound commands (`a && b`, pipes, `$(…)`) never match a saved rule
-- Project trust: a folder's `.pi/` extensions, skills and settings load only after you trust it
-
-**UI**
-- Tool timeline with live output, `+/−` counts, and inline diffs with line numbers
-- `@` file mentions, `/` commands, markdown with highlighted code, light and dark themes, responsive layout
+![Permission prompt with the exact diff](docs/screenshot-light.png)
 
 ## Architecture
 
+The same layers as PI-Desktop, written from scratch (MIT):
+
 ```
-Renderer (apps/web: Vite + React 19, no UI/state libraries; falls back to apps/legacy-web if not built)
-   ⇅  SSE event stream + JSON commands (127.0.0.1 only, per-launch token)
-Node server (src/server.ts) ── Host (src/host.ts) ── pi SDK: AgentSession, tools, sessions, models
-                                   └── Guard (src/guard.ts): pi `tool_call` hook → allow / ask / deny
+┌──────────── Electron main (apps/desktop) ─ thin orchestrator ─────────────┐
+│ window, app:// protocol + CSP, IPC bridge, OS-keychain key, keep-awake,   │
+│ notifications, menu, sidecar supervision                                   │
+└───────┬─────────────────────────────────────────────┬──────────────────────┘
+        │ preload: window.harness (contextIsolation,  │ NDJSON over stdio
+        │ sandboxed renderer, no Node)                │
+┌───────┴────────────────────┐     ┌──────────────────┴─────────────────────────┐
+│ React renderer (apps/web)  │     │ Node pi sidecar (packages/sidecar)          │
+│ chat, approvals, Work      │     │ pi SDK: AgentSession, models, sessions,     │
+│ Panel, settings, palette   │     │ MCP, skills · projects · goal · subagents · │
+└────────────────────────────┘     │ plugins · importers · LAN + MCP servers     │
+        ▲ HTTP + SSE (browser /    └──────────────────┬─────────────────────────┘
+        │ LAN Web UI, paired)                         │ NDJSON over stdio
+        └──────────────── same API ───────────────────┤
+                                   ┌──────────────────┴─────────────────────────┐
+                                   │ Rust host core (crates/host-core)           │
+                                   │ permission policy · project-root enforcement│
+                                   │ sandboxed fs + exec · env scrubbing · audit │
+                                   └─────────────────────────────────────────────┘
 ```
 
-- **One process.** Node runs the sidecar TypeScript sources directly (no build step); only the renderer is built, once, with `npm run build:web`. The only runtime dependencies are pi's packages and React.
-- **Fast.** Token deltas are batched to one network write per frame and painted once per
-  animation frame; the page is static and opens instantly.
-- **Locked to this machine.** The server binds to `127.0.0.1`, rejects foreign `Host` headers
-  (DNS rebinding), requires a random per-launch token on every API call, and sends a strict CSP.
-- **Offline-friendly.** `--offline` (or `PI_OFFLINE=1`) skips pi's startup network requests.
+- **One API for every frontend.** `call(method, params)` plus an event stream, over Electron IPC,
+  HTTP/SSE or stdio. See [docs/protocol.md](docs/protocol.md).
+- **pi owns the agent loop.** Its built-in tools keep their exact semantics, but their file and
+  shell operations are routed through the Rust core (pi's pluggable tool operations). Subagents get
+  the same sandboxed tools.
+- **Graceful fallback.** Without the Rust binary, the same policy runs in-process (`HARNESS_NO_CORE=1`).
+  Without Electron, `harness` serves the same UI in your browser.
+
+## Features (PI-Desktop parity)
+
+| Area | What you get |
+|---|---|
+| **Sessions** | Persistent pi sessions per project. Pin, archive, rename, full-text search with snippets, rewind and branch from any message, child sessions nested under their parent, resume interrupted work, queue prompts while the agent runs (Enter) or steer it (⌘Enter). |
+| **Projects** | Several projects open at once, each with its own agent. Busy dots and approval badges per project. Git worktrees as separate projects. |
+| **Modes** | **Ask**, **Accept edits**, **Plan** (read-only; approve the plan before anything changes; plans saved to `.pi/plan/*.md`), **Goal** (an objective plus acceptance criteria; the agent works in rounds and reports each criterion until all are met), **Bypass** (explicit only). |
+| **Delegation** | The model's `subagent` tool runs focused tasks in child sessions with their own context, up to 4 in parallel. The **orchestrator** runs worker sessions you define, in parallel. Both appear live in the Agents tab. |
+| **Permissions** | Allow / Ask / Deny per tool, plus "don't ask again" rules per session or project. Always protected (outside bypass): paths outside the project (symlink-safe), `.git`, `.env*`, keys and credentials, risky shell commands. Every decision, write and command is audited to `~/.harness/audit/`. |
+| **Sandbox** | Rust core: file operations are confined to the project unless you approved a path; commands run in their own process group with timeouts; secret-looking environment variables are stripped from commands. |
+| **Models** | Every pi provider. API keys or OAuth / subscription sign-in. Custom endpoints (Ollama, LM Studio, any OpenAI- or Anthropic-compatible gateway) with model discovery. Per-model temperature, output limit and context window. Thinking levels. A different model per session. |
+| **Credentials** | Desktop: encrypted with a key protected by the OS keychain (Electron `safeStorage`). Browser: pi's `auth.json`, shared with the pi CLI. |
+| **Work Panel** | **Changes** (git status, diffs, stage / unstage / revert, commit), **Files** (tree and preview), **Terminal** (every command with full output), **Plan**, **Agents**, and plugin panels. |
+| **Extensions** | MCP servers (pi's MCP client; user and project `mcp.json`). **Plugins** with a marketplace (bundled catalog plus an optional remote index), installable from a folder, a `.piplug` file or a git URL. Plugins can contribute commands, skills, prompt templates, pi extensions, themes, panels and MCP servers. Plugins that run code stay disabled until you enable them. |
+| **Import** | Sessions from Claude Code, Codex and OpenCode, converted into pi sessions you can continue. |
+| **Remote** | Optional **LAN Web UI**: pair a phone or tablet with a 6-digit code (single use, 5 minutes, rate-limited), revoke devices. No ports opened on your router, no tunnel. Optional loopback **MCP control server** so other agents (Claude Code, Cursor, pi) can drive Harness. |
+| **UI** | Streaming text and thinking, live tool timeline, diffs with line numbers, `@` file mentions, image paste/drop, `/` commands, ⌘K palette, light/dark plus plugin themes, responsive layout. |
+| **Privacy** | No telemetry, no account. Model requests go directly to your provider. `--offline` skips pi's startup network requests. |
+
+## Performance
+
+Measured on Linux (4 cores) with the offline demo model:
+
+| | |
+|---|---|
+| Rust core cold start → ready | ~3 ms (2.35 MB binary) |
+| Permission check through the core | ~50 µs (p99 ~150 µs) |
+| Sidecar start, app + first project | ~55 ms in-process; ~0.55 s as a process (mostly importing pi) |
+| Renderer ↔ sidecar IPC round trip | ~2 ms |
+| Session list, 300 sessions (warm, mtime cache) | ~2 ms (search ~27 ms) |
+| Initial UI bundle | 102 KB gzip; settings, palette and panels lazy-loaded |
+
+Token deltas are batched to one write per frame and painted at most once per animation frame.
+Completed turns use `content-visibility: auto`, and transcript rows are memoized.
+
+## Quick start
+
+Requirements: Node ≥ 22.19, Rust (stable) for the host core.
+
+```bash
+npm install
+npm run build              # web UI + Rust core + desktop bundle
+
+npm run desktop            # the desktop app
+npm run demo               # or: browser UI with the offline demo model (no API key)
+npm start -- ~/code/app    # browser UI for a project
+```
+
+Add an API key or sign in under **Settings → Models & keys**, or set `ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, etc. Packages: `npm -w @harness/desktop run dist` (electron-builder: dmg/zip, nsis,
+AppImage/deb).
 
 ## Development
 
 ```bash
-npm test          # node:test, using pi's scripted fake model, no network or API key needed
-npm run build:web            # build apps/web/dist (served automatically by the sidecar)
-npm run dev:web              # Vite dev server, proxies /api to a running sidecar (HARNESS_URL)
+npm test                         # sidecar (node:test, scripted fake model) + desktop bridge tests
+cargo test -p host-core          # Rust policy parity, sandbox and protocol tests
+npm -w @harness/web run dev      # Vite dev server (proxy /api to a running sidecar)
+xvfb-run -a node apps/desktop/test/e2e.mjs   # real Electron app, end to end
 ```
 
 | Path | What |
 |---|---|
-| `src/guard.ts` | Permission policy, rules, approvals |
-| `src/host.ts` | pi runtime, event normalisation, sessions, models, credentials |
-| `src/server.ts` | HTTP + SSE server and its safety checks |
-| `src/demo.ts` | Offline scripted demo model |
-| `src/main.ts` | CLI |
-| `apps/web` | React renderer: transport, event store, transcript, work panel, settings |
-| `apps/legacy-web/index.html` | Previous single-file UI (fallback) |
+| `apps/desktop` | Electron main, preload, sidecar client, packaging |
+| `apps/web` | React 19 + Vite renderer |
+| `packages/sidecar/src` | `app.ts` (projects), `host.ts` (pi runtime), `guard.ts` (policy), `api.ts` (dispatcher), `server.ts` / `rpc.ts` (transports), `hostcore.ts` (Rust client), `features/` (goal, subagents, workspace, providers, MCP, MCP control, plugins, LAN), `importers/` |
+| `packages/sidecar/plugins` | Bundled marketplace plugins |
+| `crates/host-core` | Rust host core |
+| `docs/protocol.md` | Frontend ↔ sidecar contract |
+
+Not yet included: auto-update (no release feed is configured), QR codes for LAN pairing (use the
+6-digit code), and notarized/signed installers. macOS and Windows builds are configured but have
+only been tested on Linux.
