@@ -14,9 +14,18 @@ The Electron preload exposes the same shape to the renderer:
 window.harness = {
   call(method: string, params?: object): Promise<any>,   // rejects with Error(message) & .code
   onEvents(cb: (events: WireEvent[]) => void): () => void,
+  onMenu(cb: (action: string) => void): () => void,       // native menu / shortcuts
   desktop: { pickFolder(): Promise<string|null>, openExternal(url), notify(title, body), setBadge(n), platform }
 }
 ```
+
+Desktop specifics: the renderer is served from `app://harness/` (no token: `__HARNESS_TOKEN__`
+becomes `""`). Menu actions: `session.new` (⌘N), `folder.open` (⌘O, the renderer calls
+`desktop.pickFolder()` then `projects.open`), `palette` (⌘K), `settings` (⌘,),
+`sidebar.toggle` (⌘B), `workPanel.toggle` (⌘J). Folders passed on the command line
+(`harness-desktop /path`) or via macOS open-file are opened by the main process and arrive as
+a `projects` event. Calls made while the sidecar (re)starts wait for it; calls in flight when
+it dies reject with code `sidecar_exited`.
 
 HTTP auth: header `X-Harness-Token` (or `?token=` for SSE). The page served on
 loopback embeds the token as the literal `__HARNESS_TOKEN__` (renderer reads it from
@@ -137,6 +146,7 @@ Every event is `{t: string, p?: projectId, ...}`.
 | `worker` | `runId, id, title, status, sessionFile?, summary?` | orchestrator worker progress |
 | `oauth` | `flowId, kind: "url"|"prompt"|"progress"|"done"|"error", url?, message?, promptType?` | provider sign-in flow |
 | `lan` | `status` | LAN Web UI status changed |
+| `sidecar` | `state: "starting"\|"ready"\|"restarting"\|"stopped"\|"failed", restarts, pid?, startupMs?, exitCode?, signal?, retryInMs?, error?` | desktop only: sidecar process status (after `ready` following a restart, re-fetch state) |
 | `plugins` | – | installed plugins changed |
 
 `State` = `{projectId, cwd, project, branch, sessionId, sessionFile, name, model, thinking,

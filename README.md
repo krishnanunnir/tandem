@@ -17,7 +17,14 @@ npm install
 npm run demo            # offline demo model, no API key needed
 npm start -- ~/code/my-project          # real models
 npm start -- ~/code/my-project --app    # chromeless app window (Chrome/Edge/Chromium)
+npm run desktop -- ~/code/my-project    # Electron app (apps/desktop); add --demo for the offline model
 ```
+
+Desktop app (`apps/desktop`): `npm run build:desktop` type-checks and bundles the Electron
+main/preload and the sidecar (`dist/sidecar.mjs`, run under Electron's Node). Tests:
+`npm -w @harness/desktop test` (bridge against the real bundled sidecar) and
+`xvfb-run -a npm -w @harness/desktop run test:e2e` (Playwright drives the real app).
+`HARNESS_SIDECAR_DEV=1` runs the sidecar from TypeScript sources with system Node instead.
 
 Requires Node ≥ 22.19 (Node runs the TypeScript sources directly, so there's no build step).
 Add an API key in **Settings → Models & keys**, or set `ANTHROPIC_API_KEY`,

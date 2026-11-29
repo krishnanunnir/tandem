@@ -3,3 +3,5 @@ node_modules/
 *.log
 .claude/worktrees/
 target/
+apps/desktop/dist/
+apps/desktop/release/
