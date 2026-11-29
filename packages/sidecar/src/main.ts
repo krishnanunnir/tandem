@@ -11,7 +11,11 @@ import { App } from "./app.ts";
 import { serveStdio } from "./rpc.ts";
 import { createServer } from "./server.ts";
 
-const pkg = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
+/** Set by the desktop bundler (apps/desktop/scripts/build.mjs); unset when Node runs the sources. */
+declare const __HARNESS_SIDECAR_VERSION__: string | undefined;
+const pkg: { version: string } = typeof __HARNESS_SIDECAR_VERSION__ === "string"
+  ? { version: __HARNESS_SIDECAR_VERSION__ }
+  : JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
 
 const HELP = `Harness ${pkg.version} — a local desktop-style workspace for the pi coding agent
 

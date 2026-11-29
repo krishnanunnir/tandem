@@ -5,12 +5,15 @@
   "description": "Harness: a fast, local desktop workspace for the pi coding agent",
   "license": "MIT",
   "workspaces": [
-    "packages/sidecar"
+    "packages/sidecar",
+    "apps/desktop"
   ],
   "scripts": {
     "start": "npm -w @harness/sidecar run start --",
     "demo": "npm -w @harness/sidecar run demo --",
-    "test": "npm -w @harness/sidecar test"
+    "test": "npm -w @harness/sidecar test",
+    "build:desktop": "npm -w @harness/desktop run build",
+    "desktop": "npm -w @harness/desktop run start --"
   },
   "engines": { "node": ">=22.19.0" }
 }

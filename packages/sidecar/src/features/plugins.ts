@@ -25,7 +25,19 @@ import { ApiError, registerMethod } from "../api.ts";
 import type { App } from "../app.ts";
 import { HARNESS_DIR } from "../host.ts";
 
-const BUNDLED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "plugins");
+/**
+ * Bundled plugins dir. From the sources: packages/sidecar/plugins. The desktop
+ * bundler (apps/desktop/scripts/build.mjs) copies it next to dist/sidecar.mjs
+ * and defines __HARNESS_PLUGINS_REL__ = "plugins" (relative to the bundle).
+ * HARNESS_PLUGINS_DIR overrides both.
+ */
+declare const __HARNESS_PLUGINS_REL__: string | undefined;
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const BUNDLED = process.env.HARNESS_PLUGINS_DIR
+  ? path.resolve(process.env.HARNESS_PLUGINS_DIR)
+  : typeof __HARNESS_PLUGINS_REL__ === "string"
+    ? path.resolve(HERE, __HARNESS_PLUGINS_REL__)
+    : path.resolve(HERE, "..", "..", "plugins");
 const ID = /^[a-z0-9][a-z0-9-]{1,60}$/;
 
 export interface Manifest {
