@@ -9,7 +9,7 @@
     "build": "tsc --noEmit -p . && node scripts/build.mjs",
     "start": "node scripts/build.mjs && electron .",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test test/*.test.ts",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/*.test.ts",
     "test:e2e": "node scripts/build.mjs && node test/e2e.mjs",
     "dist": "npm run build && electron-builder"
   },
@@ -24,6 +24,7 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
+    "playwright": "^1.63.0",
     "typescript": "5.9.3"
   },
   "build": {

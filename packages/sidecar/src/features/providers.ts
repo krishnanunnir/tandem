@@ -86,6 +86,10 @@ export function registerProviders() {
         ...(m?.name ? { name: String(m.name).slice(0, 120) } : {}),
         ...(Number(m?.contextWindow) > 0 ? { contextWindow: Math.round(Number(m.contextWindow)) } : {}),
         ...(m?.reasoning ? { reasoning: true } : {}),
+        // pi needs these on every model; local servers are free.
+        input: m?.images ? ["text", "image"] : ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        maxTokens: Number(m?.maxTokens) > 0 ? Math.round(Number(m.maxTokens)) : 8192,
       }))
       .filter((m: any) => m.id);
     if (!models.length) throw new ApiError("bad_request", "add at least one model");
