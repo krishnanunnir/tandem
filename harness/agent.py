@@ -16,13 +16,24 @@ class Agent:
         self.tools = build_tools()
         self.tool_map = {t.name: t for t in self.tools}
         self.messages = []
+        self.cancelled = False
+
+    def cancel(self):
+        self.cancelled = True
 
     def run(self, user_text):
+        self.cancelled = False
         self.messages.append({"role": "user", "content": user_text})
         for _ in range(self.config.max_iterations):
+            if self.cancelled:
+                self.emit({"type": "interrupted"})
+                return
             response = self.provider.complete(
                 self.messages, [t.schema() for t in self.tools]
             )
+            if self.cancelled:
+                self.emit({"type": "interrupted"})
+                return
             if response.text:
                 self.emit({"type": "assistant", "text": response.text})
             if not response.tool_calls:
@@ -36,6 +47,9 @@ class Agent:
                 ],
             })
             for call in response.tool_calls:
+                if self.cancelled:
+                    self._tool_result(call, "error: interrupted by the user", False)
+                    continue
                 self._run_tool(call)
         self.emit({"type": "assistant",
                    "text": "Stopped: reached the maximum number of tool iterations."})
