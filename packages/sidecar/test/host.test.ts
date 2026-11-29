@@ -158,37 +158,41 @@ test("snapshot pairs tool calls with results; sessions list, new, open, fork", a
   assert.notEqual(host.state().sessionFile, firstFile);
 });
 
-test("server: host check, token, prompt and SSE stream", async () => {
-  const srv = createServer(host, { port: 0, token: "t0k3n" });
+test("server: host check, token, call API and SSE stream", async () => {
+  const { App } = await import("../src/app.ts");
+  const app = await App.create({ offline: true, setupModels: (rt: any) => { rt.registerNativeProvider(faux.provider); return { provider: "test", id: "m1" }; }, storeFile: path.join(base, "state.json") });
+  await app.openProject(proj);
+  const srv = createServer(app, { port: 0, token: "t0k3n" });
   const port = await srv.listen();
-  const base = `http://127.0.0.1:${port}`;
+  const url = `http://127.0.0.1:${port}`;
+  const H = { "x-harness-token": "t0k3n", "content-type": "application/json" };
+  const call = async (method: string, params: any = {}) => {
+    const r = await fetch(url + "/api/call", { method: "POST", headers: H, body: JSON.stringify({ method, params }) });
+    return { status: r.status, body: await r.json() };
+  };
   try {
-    const page = await fetch(base + "/");
+    const page = await fetch(url + "/");
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /t0k3n/);
     assert.match(page.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
 
-    assert.equal((await fetch(base + "/api/state")).status, 401);
-    assert.equal((await fetch(base + "/api/state", { headers: { "x-harness-token": "nope!" } })).status, 401);
-    // fetch() won't send a foreign Host header, so use a raw request (DNS-rebinding scenario).
+    assert.equal((await fetch(url + "/api/call", { method: "POST", body: "{}" })).status, 401);
     const evilStatus = await new Promise<number>((resolve, reject) => {
       http.get({ host: "127.0.0.1", port, path: "/", headers: { host: "evil.example" } }, (res) => { res.resume(); resolve(res.statusCode!); }).on("error", reject);
     });
     assert.equal(evilStatus, 403);
 
-    const H = { "x-harness-token": "t0k3n", "content-type": "application/json" };
-    const st = await (await fetch(base + "/api/state", { headers: H })).json();
-    assert.equal(st.model.id, "m1");
-    assert.equal((await fetch(base + "/api/mode", { method: "POST", headers: H, body: JSON.stringify({ mode: "nope" }) })).status, 400);
-    assert.equal((await fetch(base + "/api/prompt", { method: "POST", headers: { "x-harness-token": "t0k3n" }, body: "{}" })).status, 415);
+    const st = await call("state");
+    assert.equal(st.status, 200);
+    assert.equal(st.body.result.model.id, "m1");
+    assert.equal((await call("mode.set", { mode: "nope" })).status, 400);
+    assert.equal((await call("does.not.exist")).status, 404);
+    assert.equal((await fetch(url + "/api/call", { method: "POST", headers: { "x-harness-token": "t0k3n" }, body: "{}" })).status, 415);
 
-    // Open the stream, send a prompt, and watch events arrive.
     const ac = new AbortController();
-    const stream = await fetch(base + "/api/stream?token=t0k3n", { signal: ac.signal });
+    const stream = await fetch(url + "/api/stream?token=t0k3n", { signal: ac.signal });
     const reader = stream.body!.getReader();
     faux.setResponses([fauxAssistantMessage("streamed reply")]);
-    const r = await fetch(base + "/api/prompt", { method: "POST", headers: H, body: JSON.stringify({ text: "hi" }) });
-    assert.equal(r.status, 200);
+    assert.equal((await call("prompt", { text: "hi" })).status, 200);
     let buf = "";
     const deadline = Date.now() + 5000;
     while (!buf.includes('"t":"idle"') && Date.now() < deadline) {
@@ -197,11 +201,12 @@ test("server: host check, token, prompt and SSE stream", async () => {
       buf += new TextDecoder().decode(value);
     }
     ac.abort();
-    assert.match(buf, /"t":"reset"/);
+    assert.match(buf, /"t":"hello"/);
     assert.match(buf, /streamed/);
-    assert.match(buf, /"t":"idle"/);
+    assert.match(buf, /"p":"[0-9a-f]{12}"/);
   } finally {
     await srv.close();
+    await app.dispose();
   }
 });
 

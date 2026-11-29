@@ -19,6 +19,7 @@ import {
 import type { AgentSession, AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
 import { Guard, PLAN_PROMPT } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
+import type { Store } from "./store.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
 export const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -53,6 +54,12 @@ export interface HostOptions {
   setupModels?: (rt: ModelRuntime) => Promise<{ provider: string; id: string } | void> | { provider: string; id: string } | void;
   /** Keep sessions in memory only (tests). */
   ephemeral?: boolean;
+  /** Share one model/credential runtime across projects. */
+  modelRuntime?: ModelRuntime;
+  /** Stable id used to tag events when several projects are open. */
+  id?: string;
+  /** App store for session flags (pinned / archived). */
+  store?: Store;
 }
 
 export type WireEvent = Record<string, unknown> & { t: string };
@@ -120,8 +127,17 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
+export function createModelRuntime(agentDir: string, network: boolean) {
+  return ModelRuntime.create({
+    authPath: path.join(agentDir, "auth.json"),
+    modelsPath: path.join(agentDir, "models.json"),
+    allowModelNetwork: network,
+  });
+}
+
 export class Host {
   readonly cwd: string;
+  readonly id: string;
   readonly agentDir: string;
   readonly guard: Guard;
   runtime!: AgentSessionRuntime;
@@ -141,6 +157,7 @@ export class Host {
   constructor(opts: HostOptions) {
     this.opts = opts;
     this.cwd = path.resolve(opts.cwd);
+    this.id = opts.id ?? "default";
     this.agentDir = opts.agentDir ?? getAgentDir();
     this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"));
     this.trusted = !!opts.trustProject || this.savedTrust().includes(this.guard.root);
@@ -169,11 +186,7 @@ export class Host {
   }
 
   private async init() {
-    this.modelRuntime = await ModelRuntime.create({
-      authPath: path.join(this.agentDir, "auth.json"),
-      modelsPath: path.join(this.agentDir, "models.json"),
-      allowModelNetwork: !this.opts.offline,
-    });
+    this.modelRuntime = this.opts.modelRuntime ?? await createModelRuntime(this.agentDir, !this.opts.offline);
     const preferred = await this.opts.setupModels?.(this.modelRuntime);
     const guard = this.guard;
     const host = this;
@@ -339,6 +352,7 @@ export class Host {
       /* stats are best-effort */
     }
     return {
+      projectId: this.id,
       cwd: this.cwd,
       project: path.basename(this.cwd) || this.cwd,
       branch: this.branch,
@@ -370,15 +384,16 @@ export class Host {
   // ---------------------------------------------------------------- commands
 
   /** Send a prompt. While busy, `as` decides whether it steers or queues. */
-  async prompt(text: string, as?: "steer" | "followUp") {
+  async prompt(text: string, as?: "steer" | "followUp", rawImages?: unknown[]) {
     const s = this.session;
+    const images = cleanImages(rawImages);
     if (this.running || s.isStreaming || s.isCompacting) {
-      if (as === "steer") return s.steer(text);
-      return s.followUp(text);
+      if (as === "steer") return s.steer(text, images);
+      return s.followUp(text, images);
     }
     this.running = true;
     // Fire and forget: progress arrives as events.
-    s.prompt(text).then(() => { if (!s.isStreaming) this.running = false; }, (err: any) => {
+    s.prompt(text, images ? { images } : undefined).then(() => { if (!s.isStreaming) this.running = false; }, (err: any) => {
       this.running = false;
       this.lastError = String(err?.message ?? err);
       this.emit({ t: "error", text: this.lastError });
@@ -451,58 +466,44 @@ export class Host {
     this.emit({ t: "state", state: this.state() });
   }
 
-  async listModels() {
-    const availableModels = await this.modelRuntime.getAvailable();
-    const available = new Set(availableModels.map((m: any) => `${m.provider}/${m.id}`));
-    const ready = new Set(availableModels.map((m: any) => m.provider));
-    const stored = new Set((await this.modelRuntime.listCredentials()).map((c: any) => c.providerId ?? c.provider ?? c.id));
-    const providers = this.modelRuntime.getProviders().map((p: any) => ({
-      id: p.id,
-      name: p.name ?? p.id,
-      // stored: a key saved in pi's credential file; ready: usable (saved key or environment)
-      stored: stored.has(p.id),
-      configured: ready.has(p.id),
-      oauth: this.modelRuntime.isUsingOAuth(p.id),
-    }));
-    const models = this.modelRuntime.getModels().map((m: any) => ({
-      provider: m.provider,
-      id: m.id,
-      name: m.name ?? m.id,
-      reasoning: !!m.reasoning,
-      contextWindow: m.contextWindow,
-      cost: m.cost ? { input: m.cost.input, output: m.cost.output } : undefined,
-      available: available.has(`${m.provider}/${m.id}`),
-    }));
-    return { providers, models };
+  pushState() {
+    this.emit({ t: "state", state: this.state() });
   }
 
-  async setApiKey(provider: string, key: string) {
-    if (!this.modelRuntime.getProvider(provider)) throw new Error(`unknown provider ${provider}`);
-    await this.modelRuntime.login(provider, "api_key", {
-      prompt: async (p: any) => (p.type === "secret" ? key : p.type === "select" ? p.options?.[0]?.id ?? "" : ""),
-      notify: () => {},
-    } as any);
-    await this.modelRuntime.settleCredentialWrites();
+  setSessionFlags(file: string, flags: { pinned?: boolean; archived?: boolean }) {
+    if (!this.opts.store) throw new Error("no store");
+    this.opts.store.setSessionFlags(file, flags);
+    this.emit({ t: "sessions_changed" });
   }
 
-  async removeApiKey(provider: string) {
-    await this.modelRuntime.logout(provider);
-  }
-
-  async listSessions() {
+  /** Sessions for this project, newest first. `query` searches titles and full message text. */
+  async listSessions(query = "") {
     const list = await SessionManager.list(this.cwd);
+    const store = this.opts.store;
+    const q = query.trim().toLowerCase();
     return list
-      .map((s: any) => ({
-        path: s.path,
-        id: s.id,
-        name: s.name,
-        title: (s.name || s.firstMessage || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
-        created: +new Date(s.created),
-        modified: +new Date(s.modified),
-        messages: s.messageCount,
-        parent: s.parentSessionPath,
-      }))
-      .sort((a, b) => b.modified - a.modified);
+      .filter((s: any) => !q || `${s.name ?? ""} ${s.firstMessage ?? ""} ${s.allMessagesText ?? ""}`.toLowerCase().includes(q))
+      .map((s: any) => {
+        let snippet: string | undefined;
+        if (q && s.allMessagesText) {
+          const text = String(s.allMessagesText);
+          const at = text.toLowerCase().indexOf(q);
+          if (at >= 0) snippet = (at > 40 ? "…" : "") + text.slice(Math.max(0, at - 40), at + q.length + 60).replace(/\s+/g, " ");
+        }
+        return {
+          ...(store ? store.sessionFlags(s.path) : {}),
+          path: s.path,
+          id: s.id,
+          name: s.name,
+          title: (s.name || s.firstMessage || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
+          created: +new Date(s.created),
+          modified: +new Date(s.modified),
+          messages: s.messageCount,
+          parent: s.parentSessionPath,
+          snippet,
+        };
+      })
+      .sort((a: any, b: any) => b.modified - a.modified);
   }
 
   async setTrust(trusted: boolean) {
@@ -538,6 +539,20 @@ export class Host {
     this.unsubscribe?.();
     await this.runtime.dispose();
   }
+}
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+/** Accept only well-formed, size-capped base64 images from clients. */
+export function cleanImages(raw?: unknown[]) {
+  if (!Array.isArray(raw) || !raw.length) return undefined;
+  const out: { type: "image"; data: string; mimeType: string }[] = [];
+  for (const im of raw.slice(0, 8)) {
+    const { data, mimeType } = (im ?? {}) as any;
+    if (typeof data !== "string" || typeof mimeType !== "string" || !IMAGE_TYPES.has(mimeType)) continue;
+    if (data.length > 14_000_000 || !/^[A-Za-z0-9+/=\s]+$/.test(data.slice(0, 4096))) continue;
+    out.push({ type: "image", data: data.replace(/\s+/g, ""), mimeType });
+  }
+  return out.length ? out : undefined;
 }
 
 function fuzzy(s: string, q: string) {

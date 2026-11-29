@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installDemo } from "./demo.ts";
-import { Host } from "./host.ts";
+import { App } from "./app.ts";
+import { serveStdio } from "./rpc.ts";
 import { createServer } from "./server.ts";
 
 const pkg = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
@@ -23,13 +24,14 @@ Options:
   --trust        Trust this folder's .pi extensions, skills and settings
   --app          Open in a chromeless app window (Chrome, Edge or Chromium)
   --no-open      Don't open a browser
+  --stdio        Speak NDJSON RPC on stdin/stdout (used by the desktop app)
   -h, --help     Show this help
   -v, --version  Show the version
 
 Credentials and sessions are shared with the pi CLI (~/.pi/agent).`;
 
 function parse(argv: string[]) {
-  const o = { dir: ".", port: 8765, demo: false, offline: false, trust: false, app: false, open: true };
+  const o = { dir: "", port: 8765, demo: false, offline: false, trust: false, app: false, open: true, stdio: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h" || a === "--help") (console.log(HELP), process.exit(0));
@@ -40,6 +42,7 @@ function parse(argv: string[]) {
     else if (a === "--trust") o.trust = true;
     else if (a === "--app") o.app = true;
     else if (a === "--no-open") o.open = false;
+    else if (a === "--stdio") o.stdio = true;
     else if (a.startsWith("-")) (console.error(`unknown option ${a}\n\n${HELP}`), process.exit(2));
     else o.dir = a;
   }
@@ -79,21 +82,36 @@ function openUrl(url: string, app: boolean) {
 
 async function main() {
   const o = parse(process.argv.slice(2));
-  const cwd = path.resolve(o.dir);
-  if (!fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) (console.error(`not a folder: ${cwd}`), process.exit(2));
   if (o.offline || o.demo) process.env.PI_OFFLINE = "1";
+  const dir = o.dir ? path.resolve(o.dir) : o.stdio ? "" : process.cwd();
+  if (dir && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) (console.error(`not a folder: ${dir}`), process.exit(2));
 
-  const host = await Host.create({
-    cwd,
+  const app = await App.create({
     offline: o.offline || o.demo,
-    trustProject: o.trust,
+    trustPaths: o.trust && dir ? [dir] : [],
     setupModels: o.demo ? (rt) => installDemo(rt) : undefined,
   });
+  if (dir) await app.openProject(dir);
+
+  const shutdown = async (closer?: () => Promise<void>) => {
+    await closer?.().catch(() => {});
+    await app.dispose().catch(() => {});
+    process.exit(0);
+  };
+
+  if (o.stdio) {
+    // Protocol on stdout only: route stray logs to stderr.
+    console.log = console.error;
+    const rpc = serveStdio(app);
+    rpc.closed.then(() => shutdown());
+    process.on("SIGTERM", () => shutdown());
+    return;
+  }
 
   let port = o.port;
   let srv;
   for (let attempt = 0; ; attempt++) {
-    srv = createServer(host, { port, version: pkg.version });
+    srv = createServer(app, { port, version: pkg.version });
     try {
       port = await srv.listen();
       break;
@@ -103,19 +121,14 @@ async function main() {
     }
   }
   const url = `http://127.0.0.1:${port}/`;
+  const host = await app.host();
   const st = host.state();
   console.log(`\n  Harness ${pkg.version}  ·  ${st.project}${st.branch ? `  ·  ${st.branch}` : ""}`);
   console.log(`  ${url}`);
   console.log(`  model: ${st.model ? `${st.model.provider}/${st.model.id}` : "none configured — add an API key in Settings"}\n`);
   if (o.open && !process.env.HARNESS_NO_OPEN) openUrl(url, o.app);
-
-  const shutdown = async () => {
-    await srv!.close().catch(() => {});
-    await host.dispose().catch(() => {});
-    process.exit(0);
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", () => shutdown(srv!.close));
+  process.on("SIGTERM", () => shutdown(srv!.close));
 }
 
 main().catch((err) => {

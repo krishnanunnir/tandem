@@ -1,0 +1,147 @@
+/**
+ * Transport-neutral API: `call(method, params)` plus the App event stream.
+ * Both the HTTP/SSE server (browser, LAN Web UI) and the stdio NDJSON RPC
+ * (Electron main) dispatch through this one table, so every frontend sees
+ * exactly the same contract. See docs/protocol.md.
+ */
+
+import { MODES } from "./guard.ts";
+import type { Mode } from "./guard.ts";
+import type { App } from "./app.ts";
+import type { Host } from "./host.ts";
+
+export type Params = Record<string, any>;
+type Handler = (p: Params, app: App) => unknown | Promise<unknown>;
+
+export class ApiError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const str = (v: unknown, name: string, max = 200_000): string => {
+  if (typeof v !== "string") throw new ApiError("bad_request", `${name} must be a string`);
+  if (v.length > max) throw new ApiError("bad_request", `${name} is too long`);
+  return v;
+};
+const optStr = (v: unknown, name: string, max = 200_000) => (v === undefined || v === null ? undefined : str(v, name, max));
+
+/** Resolve the Host a project-scoped call targets. */
+const host = (p: Params, app: App): Promise<Host> => app.host(optStr(p.projectId, "projectId", 64));
+
+/** Registry of extra methods contributed by feature modules (plugins, MCP, LAN, importers…). */
+const extra = new Map<string, Handler>();
+export function registerMethod(name: string, fn: Handler) {
+  extra.set(name, fn);
+}
+
+const methods: Record<string, Handler> = {
+  // ------------------------------------------------------------ app
+  "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames() }),
+  "projects.list": (_p, app) => app.projects(),
+  "projects.open": async (p, app) => app.openProject(str(p.path, "path", 4096)),
+  "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),
+  "projects.pin": (p, app) => (app.pinProject(str(p.id, "id", 64), !!p.pinned), app.projects()),
+  "settings.get": (_p, app) => app.store.data.settings,
+  "settings.set": (p, app) => {
+    const key = str(p.key, "key", 100);
+    if (!/^[a-zA-Z][\w.]*$/.test(key)) throw new ApiError("bad_request", "invalid setting key");
+    app.store.setSetting(key, p.value);
+    return app.store.data.settings;
+  },
+
+  // --------------------------------------------------------- models
+  "models.list": (_p, app) => app.listModels(),
+  "providers.setKey": async (p, app) => (await app.setApiKey(str(p.provider, "provider", 200), str(p.key, "key", 8000).trim()), app.listModels()),
+  "providers.removeKey": async (p, app) => (await app.removeApiKey(str(p.provider, "provider", 200)), app.listModels()),
+
+  // ----------------------------------------------- project: session
+  snapshot: async (p, app) => (await host(p, app)).snapshot(),
+  state: async (p, app) => (await host(p, app)).state(),
+  prompt: async (p, app) => {
+    const h = await host(p, app);
+    const text = str(p.text, "text").trim();
+    const images = Array.isArray(p.images) ? p.images.slice(0, 8) : undefined;
+    if (!text && !images?.length) throw new ApiError("bad_request", "text required");
+    return { status: await h.prompt(text, p.as === "steer" ? "steer" : p.as === "followUp" ? "followUp" : undefined, images) };
+  },
+  abort: async (p, app) => ({ restored: await (await host(p, app)).abort() }),
+  approve: async (p, app) => ({
+    ok: (await host(p, app)).approve(str(p.id, "id", 100), {
+      allow: !!p.allow,
+      remember: p.remember === "session" || p.remember === "project" ? p.remember : undefined,
+      feedback: optStr(p.feedback, "feedback", 4000),
+    }),
+  }),
+  "mode.set": async (p, app) => {
+    if (!MODES.includes(p.mode)) throw new ApiError("bad_request", "unknown mode");
+    const h = await host(p, app);
+    h.setMode(p.mode as Mode);
+    return h.state();
+  },
+  "model.set": async (p, app) => {
+    const h = await host(p, app);
+    await h.setModel(str(p.provider, "provider", 200), str(p.id, "id", 300));
+    return h.state();
+  },
+  "thinking.set": async (p, app) => {
+    const h = await host(p, app);
+    h.setThinking(str(p.level, "level", 40));
+    return h.state();
+  },
+  compact: async (p, app) => {
+    const h = await host(p, app);
+    await h.compact(optStr(p.instructions, "instructions", 4000));
+    return h.state();
+  },
+  "sessions.list": async (p, app) => (await host(p, app)).listSessions(optStr(p.query, "query", 200) ?? ""),
+  "session.new": async (p, app) => {
+    const h = await host(p, app);
+    await h.newSession();
+    return h.state();
+  },
+  "session.open": async (p, app) => {
+    const h = await host(p, app);
+    await h.openSession(str(p.path, "path", 4096));
+    return h.state();
+  },
+  "session.rename": async (p, app) => {
+    const h = await host(p, app);
+    h.rename(str(p.name, "name", 500));
+    return h.state();
+  },
+  "session.forkPoints": async (p, app) => (await host(p, app)).forkPoints(),
+  "session.fork": async (p, app) => ({ text: await (await host(p, app)).fork(str(p.entryId, "entryId", 200)) }),
+  "session.flags": async (p, app) => {
+    const h = await host(p, app);
+    const file = str(p.path, "path", 4096);
+    const known = await h.listSessions();
+    if (!known.some((s: any) => s.path === file)) throw new ApiError("not_found", "unknown session");
+    h.setSessionFlags(file, { pinned: p.pinned, archived: p.archived });
+    return h.listSessions();
+  },
+  "files.search": async (p, app) => (await host(p, app)).files(optStr(p.query, "query", 500) ?? "", 40),
+  "trust.set": async (p, app) => {
+    const h = await host(p, app);
+    await h.setTrust(!!p.trusted);
+    return h.state();
+  },
+  "rules.remove": async (p, app) => {
+    const h = await host(p, app);
+    h.guard.removeRule(str(p.key, "key", 2000));
+    return h.state();
+  },
+};
+
+export function methodNames() {
+  return [...Object.keys(methods), ...extra.keys()].sort();
+}
+
+export async function dispatch(app: App, method: string, params: Params = {}): Promise<unknown> {
+  const fn = methods[method] ?? extra.get(method);
+  if (!fn) throw new ApiError("not_found", `unknown method ${method}`);
+  if (params === null || typeof params !== "object" || Array.isArray(params)) throw new ApiError("bad_request", "params must be an object");
+  return fn(params, app);
+}

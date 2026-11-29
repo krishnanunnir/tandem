@@ -1,22 +1,16 @@
 {
-  "name": "harness",
-  "version": "0.3.0",
-  "description": "A fast, local, Claude Code desktop-style workspace for the pi coding agent",
-  "type": "module",
+  "name": "harness-workspace",
+  "private": true,
+  "version": "0.4.0",
+  "description": "Harness: a fast, local desktop workspace for the pi coding agent",
   "license": "MIT",
-  "bin": {
-    "harness": "./bin/harness.js"
-  },
-  "engines": {
-    "node": ">=22.19.0"
-  },
+  "workspaces": [
+    "packages/sidecar"
+  ],
   "scripts": {
-    "start": "node src/main.ts",
-    "demo": "node src/main.ts --demo",
-    "test": "node --test test/*.test.ts"
+    "start": "npm -w @harness/sidecar run start --",
+    "demo": "npm -w @harness/sidecar run demo --",
+    "test": "npm -w @harness/sidecar test"
   },
-  "dependencies": {
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0"
-  }
+  "engines": { "node": ">=22.19.0" }
 }
