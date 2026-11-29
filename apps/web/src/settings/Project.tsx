@@ -114,6 +114,39 @@ const THEMES: [ThemePref, string, string][] = [
   ["system", "System", "monitor"],
 ];
 
+/** Desktop auto-update: channel (stable / beta) and a manual check. Hidden in the browser. */
+function UpdatesSection() {
+  const desktop = (window as any).harness?.desktop;
+  const [channel, setChannel] = useState<string>("latest");
+  const [status, setStatus] = useState<string>("");
+  useEffect(() => {
+    desktop?.getUpdateChannel?.().then((c: string) => setChannel(c || "latest"));
+    return app.on("update", (e: any) =>
+      setStatus(e.state === "ready" ? `Version ${e.version} is ready: restart to install` : e.state === "available" ? `Downloading ${e.version ?? "update"}…` : e.state === "downloading" ? `Downloading… ${e.percent ?? 0}%` : e.state === "none" ? "You're up to date" : e.state === "error" ? `Update check failed: ${e.message}` : e.state === "checking" ? "Checking…" : ""),
+    );
+  }, []);
+  if (!desktop?.getUpdateChannel) return null;
+  return (
+    <>
+      <h3>Updates</h3>
+      <div className="seg" role="radiogroup" aria-label="Update channel" style={{ maxWidth: 320 }}>
+        {[["latest", "Stable"], ["beta", "Beta"]].map(([k, label]) => (
+          <button key={k} className={cx(channel === k && "on")} role="radio" aria-checked={channel === k} onClick={async () => setChannel(await desktop.setUpdateChannel(k))}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="muted" style={{ margin: "8px 0" }}>
+        {channel === "beta" ? "Beta receives pre-release builds before they reach Stable." : "Stable receives published releases only."}
+      </p>
+      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+        <button className="btn" onClick={() => (setStatus("Checking…"), desktop.checkUpdate())}>Check for updates</button>
+        <span className="muted">{status}</span>
+      </div>
+    </>
+  );
+}
+
 export function AppearancePane() {
   const { pref } = useTheme();
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
@@ -171,6 +204,7 @@ export function AppearancePane() {
           })}
         </>
       )}
+      <UpdatesSection />
     </>
   );
 }

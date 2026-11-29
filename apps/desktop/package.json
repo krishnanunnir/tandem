@@ -100,7 +100,8 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true
-    }
+    },
+    "generateUpdatesFilesForAllChannels": true
   },
   "author": "Harness contributors",
   "repository": {

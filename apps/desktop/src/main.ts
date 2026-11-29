@@ -27,7 +27,7 @@ import {
   shell,
 } from "electron";
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, Rectangle } from "electron";
-import { checkNow, installUpdate, startUpdater } from "./updater";
+import { checkNow, getChannel, installUpdate, setChannel, startUpdater } from "./updater";
 import { SidecarClient, SidecarError } from "./sidecar-client";
 import type { SidecarStatus, WireEvent } from "./sidecar-client";
 import { contentSecurityPolicy, renderIndex, resolveStatic } from "./static-files";
@@ -429,6 +429,13 @@ function registerIpc() {
     if (trusted(e)) installUpdate();
   });
   ipcMain.handle("harness:checkUpdate", (e) => (trusted(e) ? checkNow() : false));
+  ipcMain.handle("harness:getUpdateChannel", (e) => (trusted(e) ? getChannel() : "latest"));
+  ipcMain.handle("harness:setUpdateChannel", (e, ch: unknown) => {
+    if (!trusted(e)) return "latest";
+    const value = setChannel(ch === "beta" ? "beta" : "latest");
+    checkNow();
+    return value;
+  });
 
   ipcMain.handle("harness:setBadge", (e, n: unknown) => {
     if (!trusted(e)) return;

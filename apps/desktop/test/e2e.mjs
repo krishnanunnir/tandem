@@ -84,7 +84,7 @@ try {
     node: typeof window.require !== "undefined" || typeof window.process !== "undefined",
   }));
   assert.deepEqual(shape.keys, ["call", "desktop", "onEvents", "onMenu"]);
-  assert.deepEqual(shape.desktop, ["checkUpdate", "installUpdate", "notify", "openExternal", "pickFolder", "platform", "setBadge"]);
+  assert.deepEqual(shape.desktop, ["checkUpdate", "getUpdateChannel", "installUpdate", "notify", "openExternal", "pickFolder", "platform", "setBadge", "setUpdateChannel"]);
   assert.equal(shape.platform, process.platform);
   assert.equal(shape.node, false, "no Node globals in the renderer");
 

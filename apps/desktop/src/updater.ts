@@ -5,7 +5,39 @@
  * HARNESS_NO_UPDATE=1; HARNESS_UPDATE_URL points at a self-hosted generic feed. Linux .deb installs can't self-update (AppImage can).
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { app } from "electron";
+
+export type Channel = "latest" | "beta";
+const channelFile = () => path.join(app.getPath("userData"), "update-channel.json");
+
+/** The user's update channel: "latest" (stable releases) or "beta" (also prereleases). */
+export function getChannel(): Channel {
+  try {
+    return JSON.parse(fs.readFileSync(channelFile(), "utf8")).channel === "beta" ? "beta" : "latest";
+  } catch {
+    return "latest";
+  }
+}
+
+function applyChannel(ch: Channel) {
+  if (!updater) return;
+  // GitHub Releases: a beta is a GitHub prerelease, picked up when prereleases are allowed.
+  // Self-hosted generic feeds: electron-builder writes one file per channel (beta-linux.yml…).
+  if (process.env.HARNESS_UPDATE_URL) updater.channel = ch;
+  updater.allowPrerelease = ch === "beta";
+  // Switching from beta back to stable may need an older version.
+  updater.allowDowngrade = ch === "latest";
+}
+
+export function setChannel(ch: Channel) {
+  const value: Channel = ch === "beta" ? "beta" : "latest";
+  fs.mkdirSync(path.dirname(channelFile()), { recursive: true });
+  fs.writeFileSync(channelFile(), JSON.stringify({ channel: value }));
+  applyChannel(value);
+  return value;
+}
 
 export type UpdateStatus =
   | { state: "idle" | "checking" | "none" }
@@ -26,6 +58,7 @@ export function startUpdater(send: (s: UpdateStatus) => void) {
   }
   // Self-hosted feeds (and tests): an electron-builder "generic" feed with latest-*.yml.
   if (process.env.HARNESS_UPDATE_URL) updater.setFeedURL({ provider: "generic", url: process.env.HARNESS_UPDATE_URL });
+  applyChannel(getChannel());
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.on("checking-for-update", () => send({ state: "checking" }));

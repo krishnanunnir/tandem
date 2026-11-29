@@ -29,6 +29,8 @@ const bridge = {
   setBadge: (n: number): Promise<void> => ipcRenderer.invoke("harness:setBadge", Number(n)),
   installUpdate: (): Promise<void> => ipcRenderer.invoke("harness:installUpdate"),
   checkUpdate: (): Promise<boolean> => ipcRenderer.invoke("harness:checkUpdate"),
+  getUpdateChannel: (): Promise<string> => ipcRenderer.invoke("harness:getUpdateChannel"),
+  setUpdateChannel: (ch: string): Promise<string> => ipcRenderer.invoke("harness:setUpdateChannel", String(ch)),
   platform: process.platform,
 };
 
@@ -53,6 +55,8 @@ contextBridge.executeInMainWorld({
         setBadge: (n: number) => b.setBadge(n),
         installUpdate: () => b.installUpdate(),
         checkUpdate: () => b.checkUpdate(),
+        getUpdateChannel: () => b.getUpdateChannel(),
+        setUpdateChannel: (ch: string) => b.setUpdateChannel(ch),
         platform: b.platform,
       }),
     };
