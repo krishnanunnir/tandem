@@ -6,6 +6,10 @@
 import type { App } from "../app.ts";
 import type { Host } from "../host.ts";
 import { goalExtension, goalOf, goalTool, registerGoal } from "./goal.ts";
+import { registerLan } from "./lan.ts";
+import { mcpExtensions, registerMcp } from "./mcp.ts";
+import { pluginResources, registerPlugins } from "./plugins.ts";
+import { registerProviders } from "./providers.ts";
 import { registerSubagents, subagentTool } from "./subagents.ts";
 import { registerWorkspace } from "./workspace.ts";
 
@@ -17,11 +21,15 @@ export function installFeatures(app: App) {
     registerWorkspace();
     registerGoal();
     registerSubagents();
+    registerProviders();
+    registerMcp();
+    registerPlugins();
+    registerLan();
   }
   app.features = {
-    extensionFactories: (h: Host) => [goalExtension(h)],
+    extensionFactories: (h: Host) => [goalExtension(h), ...mcpExtensions()],
     customTools: (h: Host) => [subagentTool(h), goalTool(h)],
-    resources: () => ({ defaultTools: ["subagent", "goal_report"] }),
+    resources: () => ({ ...pluginResources(app), defaultTools: ["subagent", "goal_report"] }),
     state: (h: Host) => {
       const g = goalOf(h);
       return g ? { goal: { objective: g.objective, criteria: g.criteria, status: g.status, round: g.round, maxRounds: g.maxRounds, note: g.note } } : {};

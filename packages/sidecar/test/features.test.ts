@@ -125,3 +125,61 @@ test("orchestrator runs workers and reports each one", async () => {
   await finished;
   assert.deepEqual([...seen.values()].map((w) => w.summary).sort(), ["worker 1 done", "worker 2 done"]);
 });
+
+test("plugins: marketplace, install bundled, enable gating, commands, assets", async () => {
+  const market = await call("plugins.marketplace");
+  assert.ok(market.some((m: any) => m.id === "code-review"));
+  let list = await call("plugins.install", { source: "bundled:code-review" });
+  const cr = list.find((p: any) => p.id === "code-review");
+  assert.equal(cr.enabled, true);
+  assert.equal(cr.contributes.commands[0].name, "review");
+  list = await call("plugins.install", { source: "bundled:filesystem-mcp" });
+  assert.equal(list.find((p: any) => p.id === "filesystem-mcp").enabled, false); // launches programs: off until enabled
+  await call("plugins.install", { source: "bundled:theme-nord" });
+  assert.match((await call("plugins.asset", { id: "theme-nord", kind: "theme", name: "nord" })).content, /--accent/);
+  await assert.rejects(call("plugins.install", { source: "bundled:../../etc" }), /no such bundled plugin/);
+  list = await call("plugins.uninstall", { id: "filesystem-mcp" });
+  assert.ok(!list.some((p: any) => p.id === "filesystem-mcp"));
+});
+
+test("mcp: add, list, disable, remove in user config", async () => {
+  let list = await call("mcp.add", { name: "docs", scope: "user", url: "https://example.com/mcp" });
+  assert.ok(list.some((s: any) => s.name === "docs" && s.scope === "user"));
+  list = await call("mcp.setEnabled", { name: "docs", scope: "user", enabled: false });
+  assert.equal(list.find((s: any) => s.name === "docs").status, "disabled");
+  list = await call("mcp.remove", { name: "docs", scope: "user" });
+  assert.ok(!list.some((s: any) => s.name === "docs"));
+  await assert.rejects(call("mcp.add", { name: "bad name!", url: "https://x" }), /letters/);
+});
+
+test("custom provider persists to models.json and its models become available", async () => {
+  const res = await call("providers.addCustom", { id: "my-llm", name: "My LLM", baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [{ id: "tiny", contextWindow: 8192 }] });
+  assert.ok(res.models.some((m: any) => m.provider === "my-llm" && m.id === "tiny" && m.available));
+  const json = JSON.parse(fs.readFileSync(path.join(base, "agent", "models.json"), "utf8"));
+  assert.equal(json.providers["my-llm"].baseUrl, "http://127.0.0.1:9/v1");
+  const after = await call("providers.removeCustom", { id: "my-llm" });
+  assert.ok(!after.models.some((m: any) => m.provider === "my-llm"));
+  await assert.rejects(call("providers.discover", { baseUrl: "http://127.0.0.1:9/v1" }), /No models found/);
+});
+
+test("LAN: pairing code exchanges for a device token; wrong codes lock out", async () => {
+  const st = await call("lan.enable", { port: 0 });
+  assert.equal(st.enabled, true);
+  assert.match(st.code, /^\d{6}$/);
+  const url = `http://127.0.0.1:${st.port}`;
+  const pair = (code: string) => fetch(url + "/api/pair", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, name: "test" }) });
+  // Loopback page on the LAN server is fine, but the API needs a token.
+  assert.equal((await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status, 401);
+  const good = await pair(st.code);
+  assert.equal(good.status, 200);
+  const { token } = await good.json();
+  const r = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
+  assert.equal(r.status, 200);
+  assert.equal((await pair(st.code)).status, 401); // single use
+  const status = await call("lan.status");
+  assert.equal(status.devices.length, 1);
+  await call("lan.revoke", { id: status.devices[0].id });
+  const denied = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
+  assert.equal(denied.status, 401);
+  await call("lan.disable");
+});
