@@ -533,8 +533,53 @@ export class Host {
   }
 
   /** Sessions for this project, newest first. `query` searches titles and full message text. */
+  private sessionCache = new Map<string, { key: string; info: any }>();
+
+  /**
+   * pi's SessionManager.list re-parses every session file. Keep parsed infos
+   * keyed by (mtime, size) and only hand pi the files that changed, through a
+   * temporary directory of symlinks.
+   */
+  private async cachedSessionInfos(): Promise<any[]> {
+    const dir = this.session.sessionManager.getSessionDir();
+    if (!dir) return [];
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
+    } catch {
+      return [];
+    }
+    const current = new Map<string, string>();
+    for (const n of names) {
+      const full = path.join(dir, n);
+      try {
+        const st = fs.statSync(full);
+        current.set(full, `${st.mtimeMs}:${st.size}`);
+      } catch {
+        /* vanished */
+      }
+    }
+    for (const k of [...this.sessionCache.keys()]) if (!current.has(k)) this.sessionCache.delete(k);
+    const stale = [...current].filter(([f, key]) => this.sessionCache.get(f)?.key !== key).map(([f]) => f);
+    if (stale.length) {
+      let infos: any[];
+      if (stale.length > current.size / 2) infos = await SessionManager.list(this.cwd, dir);
+      else {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "harness-sl-"));
+        try {
+          for (const f of stale) fs.symlinkSync(f, path.join(tmp, path.basename(f)));
+          infos = (await SessionManager.list(this.cwd, tmp)).map((i: any) => ({ ...i, path: path.join(dir, path.basename(i.path)) }));
+        } finally {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      }
+      for (const i of infos) if (current.has(i.path)) this.sessionCache.set(i.path, { key: current.get(i.path)!, info: i });
+    }
+    return [...current.keys()].map((f) => this.sessionCache.get(f)?.info).filter(Boolean);
+  }
+
   async listSessions(query = "") {
-    const list = await SessionManager.list(this.cwd);
+    const list = await this.cachedSessionInfos();
     const store = this.opts.store;
     const q = query.trim().toLowerCase();
     return list
