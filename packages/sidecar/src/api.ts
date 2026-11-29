@@ -86,6 +86,16 @@ const methods: Record<string, Handler> = {
     if (!text && !images?.length) throw new ApiError("bad_request", "text required");
     return { status: await h.prompt(text, p.as === "steer" ? "steer" : p.as === "followUp" ? "followUp" : undefined, images) };
   },
+  bash: async (p, app) => {
+    const h = await host(p, app);
+    const command = str(p.command, "command", 20_000).trim();
+    if (!command) throw new ApiError("bad_request", "command required");
+    try {
+      return h.bash(command, !!p.exclude);
+    } catch (e: any) {
+      throw new ApiError("conflict", e.message);
+    }
+  },
   abort: async (p, app) => ({ restored: await (await host(p, app)).abort() }),
   approve: async (p, app) => ({
     ok: (await host(p, app)).approve(str(p.id, "id", 100), {

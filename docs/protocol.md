@@ -65,6 +65,7 @@ opened project). Every event emitted by a project carries `p: projectId`.
 | `snapshot` | – | `{state, messages, approvals}` |
 | `state` | – | `State` |
 | `prompt` | `{text, as?: "steer"|"followUp", images?: [{data(base64), mimeType}]}` | `{status: "started"|"queued"|"handled"}` |
+| `bash` | `command`, `exclude?` | `{id}`; streams `bash_start` / `bash_delta` / `bash_end` events. User-typed shell command (`!cmd`; `exclude` = `!!cmd`, output kept out of the model context). Runs through the host core (root-confined, audited), no approval. |
 | `abort` | – | `{restored}` |
 | `approve` | `{id, allow, remember?: "session"|"project", feedback?}` | `{ok}` |
 | `mode.set` | `{mode: "ask"|"acceptEdits"|"plan"|"bypass"}` | `State` |

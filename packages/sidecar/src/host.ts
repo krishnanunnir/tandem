@@ -130,7 +130,7 @@ export function wireMessage(m: any): Record<string, unknown> | undefined {
     case "toolResult":
       return { role: "toolResult", id: m.toolCallId, name: m.toolName, isError: !!m.isError, text: clip(textOf(m.content)), details: slimDetails(m.details), ts: m.timestamp };
     case "bashExecution":
-      return { role: "bash", command: m.command, output: clip(m.output ?? ""), exitCode: m.exitCode, cancelled: m.cancelled, ts: m.timestamp };
+      return { role: "bash", command: m.command, output: clip(m.output ?? ""), exitCode: m.exitCode, cancelled: m.cancelled, excluded: !!m.excludeFromContext, ts: m.timestamp };
     case "compactionSummary":
       return { role: "compaction", summary: m.summary, tokensBefore: m.tokensBefore, ts: m.timestamp };
     case "branchSummary":
@@ -473,9 +473,29 @@ export class Host {
     return "started";
   }
 
+  /**
+   * A shell command the user typed (`!cmd`, or `!!cmd` to keep the output out of the
+   * model's context). Runs through the host core like the agent's bash tool (so it is
+   * root-confined and audited) but needs no approval: the user wrote it.
+   */
+  bash(command: string, excludeFromContext = false) {
+    const s = this.session;
+    if (s.isBashRunning) throw new Error("a shell command is already running");
+    const id = "ub" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const operations = this.core ? (createSandboxedToolOptions(this.core, { allowOutside: (p) => this.guard.allowsOutside(p) }) as any).bash.operations : undefined;
+    const started = Date.now();
+    this.emit({ t: "bash_start", id, command, excluded: excludeFromContext });
+    s.executeBash(command, (delta) => this.emit({ t: "bash_delta", id, delta }), { excludeFromContext, id, operations }).then(
+      (r) => this.emit({ t: "bash_end", id, exitCode: r.exitCode ?? null, cancelled: r.cancelled, truncated: r.truncated, output: clip(r.output ?? ""), ms: Date.now() - started }),
+      (err: any) => this.emit({ t: "bash_end", id, exitCode: null, cancelled: false, output: String(err?.message ?? err), ms: Date.now() - started }),
+    );
+    return { id };
+  }
+
   async abort() {
     this.guard.cancelAll();
     const s = this.session;
+    if (s.isBashRunning) s.abortBash();
     const queued = s.clearQueue?.();
     await s.abort();
     return queued;

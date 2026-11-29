@@ -27,7 +27,7 @@ export default function Terminal({ view }: { view: ProjectView }) {
           out.push({ id: t.id, command: String(t.args?.command ?? ""), output: bashOutput(t.text ?? t.partial ?? ""), exit, ms: t.ms, state: t.state });
         }
       } else if (it.kind === "bash") {
-        out.push({ id: it.id, command: it.command, output: it.output, exit: it.exitCode ?? null, state: "ok", user: true });
+        out.push({ id: it.id, command: it.command, output: it.output, exit: it.exitCode ?? null, ms: it.ms, state: it.running ? "running" : it.cancelled ? "fail" : "ok", user: true });
       }
     }
     return out;

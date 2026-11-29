@@ -113,13 +113,16 @@ const NoticeRow = memo(function NoticeRow({ it }: { it: Extract<Item, { kind: "n
 
 const BashRow = memo(function BashRow({ it }: { it: Extract<Item, { kind: "bash" }> }) {
   return (
-    <div className="bash-msg turn done-row">
+    <div className={cx("bash-msg turn", !it.running && "done-row")}>
       <div className="tool-out">
         <div className="lbl">
           <span>$ {it.command}</span>
-          <span>{it.exitCode != null ? `exit ${it.exitCode}` : ""}</span>
+          <span>
+            {it.excluded && <span className="bash-tag" title="Output was not sent to the model (!! prefix)">not in context</span>}
+            {it.running ? <span className="busy-dot" aria-label="running" /> : it.cancelled ? "cancelled" : it.exitCode != null ? `exit ${it.exitCode}` : ""}
+          </span>
         </div>
-        <pre>{it.output}</pre>
+        {(it.output || !it.running) && <pre>{it.output || "(no output)"}</pre>}
       </div>
     </div>
   );

@@ -438,13 +438,17 @@ export function Composer({ view }: { view: ProjectView }) {
         {drag && <div className="drop-hint"><Icon name="image" /> Drop images to attach</div>}
       </div>
       <div className="dock-hint">
-        {busy ? (
+        {text.trimStart().startsWith("!") ? (
+          <>
+            <span className="kbd">!</span> shell command in the project · output shared with the model · <span className="kbd">!!</span> keep it private
+          </>
+        ) : busy ? (
           <>
             <span className="kbd">⏎</span> queue · <span className="kbd">⌘⏎</span> steer now · <span className="kbd">esc</span> interrupt
           </>
         ) : (
           <>
-            <span className="kbd">/</span> commands · <span className="kbd">@</span> files · <span className="kbd">⇧⏎</span> new line · <span className="kbd">⇧⇥</span> mode · <span className="kbd">⌘K</span> palette
+            <span className="kbd">/</span> commands · <span className="kbd">@</span> files · <span className="kbd">!</span> shell · <span className="kbd">⇧⏎</span> new line · <span className="kbd">⇧⇥</span> mode · <span className="kbd">⌘K</span> palette
           </>
         )}
       </div>

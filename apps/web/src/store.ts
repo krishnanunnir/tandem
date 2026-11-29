@@ -33,7 +33,7 @@ export type Item =
   | { kind: "text"; id: string; text: string; done: boolean }
   | { kind: "tools"; id: string; tools: ToolView[] }
   | { kind: "notice"; id: string; level: "err" | "info"; text: string; retry?: string }
-  | { kind: "bash"; id: string; command: string; output: string; exitCode?: number | null }
+  | { kind: "bash"; id: string; command: string; output: string; exitCode?: number | null; running?: boolean; excluded?: boolean; cancelled?: boolean; ms?: number }
   | { kind: "note"; id: string; label: string; title: string; summary: string }
   | { kind: "custom"; id: string; text: string }
   | { kind: "meta"; id: string; bits: string[]; copy: string };
@@ -272,7 +272,7 @@ export class ProjectStore {
         break;
       case "bash":
         this.openGroup = null;
-        this.push({ kind: "bash", id: nid("b"), command: m.command, output: m.output, exitCode: m.exitCode });
+        this.push({ kind: "bash", id: nid("b"), command: m.command, output: m.output, exitCode: m.exitCode, excluded: !!m.excluded, cancelled: !!m.cancelled });
         break;
       case "compaction":
         this.openGroup = null;
@@ -393,6 +393,21 @@ export class ProjectStore {
         if (m?.stop === "error" && m.error) this.notice("err", m.error);
         if (m?.stop === "aborted") this.notice("info", "Interrupted · tell Harness what to do instead");
         this.live = null;
+        break;
+      }
+      case "bash_start":
+        this.openGroup = null;
+        if (!this.getItem(e.id)) this.push({ kind: "bash", id: e.id, command: e.command, output: "", running: true, excluded: !!e.excluded });
+        break;
+      case "bash_delta": {
+        const it = this.getItem(e.id);
+        // Live output is capped; bash_end carries the final (sanitized, truncated) text.
+        if (it?.kind === "bash" && it.output.length < 200_000) this.replace({ ...it, output: it.output + e.delta });
+        break;
+      }
+      case "bash_end": {
+        const it = this.getItem(e.id);
+        if (it?.kind === "bash") this.replace({ ...it, output: e.output ?? it.output, exitCode: e.exitCode, cancelled: !!e.cancelled, running: false, ms: e.ms });
         break;
       }
       case "tool_start":

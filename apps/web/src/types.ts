@@ -70,7 +70,7 @@ export type WireMessage =
   | { role: "user"; text: string; images?: number | { data: string; mimeType: string }[]; ts?: number }
   | { role: "assistant"; blocks: Block[]; stop?: string; error?: string; usage?: { input?: number; output?: number; cost?: number }; model?: string; ts?: number }
   | { role: "toolResult"; id: string; name: string; isError: boolean; text: string; details?: any }
-  | { role: "bash"; command: string; output: string; exitCode?: number | null }
+  | { role: "bash"; command: string; output: string; exitCode?: number | null; excluded?: boolean; cancelled?: boolean }
   | { role: "compaction"; summary: string; tokensBefore?: number }
   | { role: "branch"; summary: string }
   | { role: "custom"; customType?: string; text: string };

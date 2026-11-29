@@ -56,6 +56,12 @@ export function cycleMode() {
 export function sendText(text: string, opts: { as?: "steer" | "followUp"; images?: { data: string; mimeType: string }[]; urls?: string[] } = {}) {
   const ps = app.active;
   if (!ps) return;
+  // `!cmd` runs a shell command in the project (output joins the context); `!!cmd` keeps it out.
+  const sh = /^(!!?)\s*([\s\S]+)$/.exec(text.trim());
+  if (sh && !opts.images?.length) {
+    pcall("bash", { command: sh[2], exclude: sh[1] === "!!" }).catch((e) => toast(e.message));
+    return;
+  }
   const v = ps.getSnapshot();
   if (!v.state?.model) {
     openSettings("models");

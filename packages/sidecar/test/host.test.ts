@@ -226,3 +226,32 @@ test("a second prompt sent immediately is queued, not started twice", async () =
   const texts = events.filter((e) => e.t === "a_end").map((e) => JSON.stringify(e.msg.blocks));
   assert.ok(texts.some((t) => /first/.test(t)) && texts.some((t) => /second/.test(t)));
 });
+
+test("user shell commands (!cmd / !!cmd) stream, persist and respect excludeFromContext", async () => {
+  const { events, off } = collect();
+  const waitEnd = (id: string) =>
+    new Promise<any>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("no bash_end")), 10_000);
+      const tick = () => {
+        const e = events.find((x) => x.t === "bash_end" && x.id === id);
+        if (e) (clearTimeout(t), resolve(e));
+        else setTimeout(tick, 20);
+      };
+      tick();
+    });
+  const a = host.bash("echo one && echo two");
+  const endA = await waitEnd(a.id);
+  assert.equal(endA.exitCode, 0);
+  assert.match(endA.output, /one\s+two/);
+  assert.ok(events.some((e) => e.t === "bash_start" && e.id === a.id && e.command === "echo one && echo two"));
+  assert.ok(events.some((e) => e.t === "bash_delta" && e.id === a.id));
+  const b = host.bash("exit 4", true);
+  assert.equal((await waitEnd(b.id)).exitCode, 4);
+  off();
+  const bash = host.snapshot().messages.filter((m: any) => m.role === "bash");
+  assert.deepEqual(bash.slice(-2).map((m: any) => [m.command, m.excluded]), [["echo one && echo two", false], ["exit 4", true]]);
+  // Only the first one reaches the model's context.
+  const ctx = JSON.stringify(host.session.agent.state.messages.filter((m: any) => m.role === "bashExecution" && !m.excludeFromContext).map((m: any) => m.command));
+  assert.match(ctx, /echo one/);
+  assert.doesNotMatch(ctx, /exit 4/);
+});

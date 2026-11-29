@@ -798,6 +798,8 @@ svg { flex: none; }
 
 /* Bash (user ! commands) and custom messages */
 .bash-msg .tool-out { margin-left: 0; }
+.bash-msg .lbl > span:last-child { display: inline-flex; align-items: center; gap: 8px; }
+.bash-tag { font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--bg-inset); color: var(--fg-muted); }
 
 /* Approval feedback hint */
 .perm-fb { padding: 0 16px 12px; font-size: 12.5px; color: var(--fg-faint); }
