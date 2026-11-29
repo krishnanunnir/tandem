@@ -1,0 +1,24 @@
+{
+	"name": "harness",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"description": "Desktop coding-agent harness with pi underneath",
+	"workspaces": [
+		"packages/*",
+		"apps/*"
+	],
+	"scripts": {
+		"dev": "bun run --filter='@harness/*' build && concurrently -k \"bun run dev:server\" \"bun run dev:ui\"",
+		"dev:server": "bun run --cwd packages/bridge dev",
+		"dev:ui": "bun run --cwd apps/ui dev",
+		"build": "bun run --filter='@harness/*' build",
+		"typecheck": "tsc -b packages/protocol packages/bridge apps/ui apps/desktop",
+		"test": "bun test packages/bridge/test"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.2.0",
+		"concurrently": "^9.1.0",
+		"typescript": "^5.7.0"
+	}
+}
