@@ -1,0 +1,17 @@
+{
+  "name": "harness",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Harness — a Claude Code-style desktop coding agent with pi underneath",
+  "workspaces": [
+    "server",
+    "app"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '@harness/server' dev",
+    "build": "bun install && bun run --filter '@harness/app' build",
+    "start": "bun run --filter '@harness/server' start",
+    "check": "bun run --filter '@harness/app' check"
+  },
+  "packageManager": "bun@1.1.0"
+}
