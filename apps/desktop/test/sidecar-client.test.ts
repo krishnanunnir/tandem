@@ -119,7 +119,8 @@ test("bridge: restarts a crashed sidecar with backoff and keeps serving calls", 
   assert.notEqual(ready.pid, first.pid);
   assert.equal(ready.restarts, 1);
   assert.deepEqual(statuses.map((s) => s.state), ["restarting", "starting", "ready"]);
-  assert.equal(statuses[0].signal, "SIGKILL");
+  // Windows has no signals: a killed process reports a null signal.
+  if (process.platform !== "win32") assert.equal(statuses[0].signal, "SIGKILL");
   // projects persisted by the sidecar survive the restart
   const list = (await c.call("projects.list")) as any[];
   assert.ok(list.some((x) => x.name === "proj"));

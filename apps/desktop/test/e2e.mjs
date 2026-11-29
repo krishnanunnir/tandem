@@ -178,6 +178,8 @@ try {
   assert.ok(sec.traversal === 403 || sec.traversal === 404 || sec.traversal === "blocked", `traversal: ${sec.traversal}`);
   assert.equal(sec.external, "blocked", "CSP blocks remote fetches");
   assert.equal(sec.opened, null, "window.open is denied");
+  await win.waitForFunction(() => document.visibilityState === "visible", null, { timeout: 5000 }).catch(() => {});
+  for (let i = 0; i < 50 && !(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())); i++) await new Promise((r) => setTimeout(r, 100));
   const prefs = await app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0];
     const p = w.webContents.getLastWebPreferences();

@@ -198,6 +198,9 @@ function createWindow() {
   let shown = false;
   const show = () => !shown && !win.isDestroyed() && ((shown = true), win.show());
   win.once("ready-to-show", show);
+  // ready-to-show is unreliable on some Linux setups (e.g. virtual displays); the
+  // first load finishing is not.
+  win.webContents.once("did-finish-load", show);
   setTimeout(show, 4000); // never stay invisible if the page stalls
   win.on("closed", () => windows.delete(win));
   win.loadURL(`${ORIGIN}/`);
