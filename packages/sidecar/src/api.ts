@@ -5,6 +5,7 @@
  * exactly the same contract. See docs/protocol.md.
  */
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { MODES } from "./guard.ts";
 import type { Mode } from "./guard.ts";
 import type { App } from "./app.ts";
@@ -109,7 +110,16 @@ const methods: Record<string, Handler> = {
   },
   "session.rename": async (p, app) => {
     const h = await host(p, app);
-    h.rename(str(p.name, "name", 500));
+    const name = str(p.name, "name", 500);
+    const file = optStr(p.path, "path", 4096);
+    if (!file || file === h.state().sessionFile) {
+      h.rename(name);
+      return h.state();
+    }
+    // Rename a session that isn't open: append pi's session-info entry to its file.
+    if (!(await h.listSessions()).some((s: any) => s.path === file)) throw new ApiError("not_found", "unknown session");
+    SessionManager.open(file).appendSessionInfo(name.trim().slice(0, 120));
+    h.emit({ t: "sessions_changed" });
     return h.state();
   },
   "session.forkPoints": async (p, app) => (await host(p, app)).forkPoints(),

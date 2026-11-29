@@ -183,3 +183,25 @@ test("LAN: pairing code exchanges for a device token; wrong codes lock out", asy
   assert.equal(denied.status, 401);
   await call("lan.disable");
 });
+
+test("rename a session that is not open", async () => {
+  const app2 = await App.create({ offline: true, storeFile: path.join(base, "state2.json"), setupModels: () => ({ provider: "test", id: "m1" }) });
+  const call2 = (method: string, params: any = {}) => dispatch(app2, method, params) as Promise<any>;
+  try {
+    const dir = path.join(base, "proj2");
+    fs.mkdirSync(dir, { recursive: true });
+    await app2.openProject(dir);
+    faux.setResponses([fauxAssistantMessage("hi")]);
+    const h = await app2.host();
+    await new Promise<void>((resolve) => { const off = h.subscribe((e: any) => e.t === "idle" && (off(), resolve())); h.prompt("make this session non-empty"); });
+    const first = (await call2("state")).sessionFile;
+    await call2("session.new");
+    assert.notEqual((await call2("state")).sessionFile, first);
+    await call2("session.rename", { path: first, name: "Renamed elsewhere" });
+    const after = (await call2("sessions.list")).find((s: any) => s.path === first);
+    assert.equal(after?.name, "Renamed elsewhere");
+    await assert.rejects(call2("session.rename", { path: "/etc/passwd", name: "x" }), /unknown session/);
+  } finally {
+    await app2.dispose();
+  }
+});

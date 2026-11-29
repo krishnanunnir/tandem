@@ -1,7 +1,7 @@
 /**
  * Electron main process: a thin, locked-down orchestrator.
  *
- * - serves the renderer from `app://harness/` (apps/web/dist, or the legacy UI)
+ * - serves the renderer from `app://harness/` (apps/web/dist)
  * - runs the pi sidecar (`sidecar.mjs --stdio`) under Electron's own Node and
  *   bridges it to the renderer over IPC (see docs/protocol.md)
  * - owns native bits: folder picker, notifications, badge, menu, power blocker,
@@ -57,10 +57,9 @@ function rendererRoot(): { root: string; legacy: boolean } {
   const candidates: [string | undefined, boolean][] = [
     [process.env.HARNESS_WEB_DIR, false],
     [app.isPackaged ? path.join(res, "web") : path.join(res, "web", "dist"), false],
-    [path.join(res, "legacy-web"), true],
   ];
   for (const [dir, legacy] of candidates) if (dir && fs.existsSync(path.join(dir, "index.html"))) return { root: dir, legacy };
-  throw new Error("no renderer found (build apps/web or keep apps/legacy-web)");
+  throw new Error("no renderer found: run `npm run build:web`");
 }
 
 function sidecarCommand(): { command: string; args: string[]; env: NodeJS.ProcessEnv } {

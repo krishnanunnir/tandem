@@ -304,6 +304,63 @@ function CustomProvider({ onData }: { onData: (d: ModelsList) => void }) {
   );
 }
 
+/** Per-model settings, stored as pi modelOverrides (shared with the pi CLI). */
+function ModelSettings({ data }: { data: ModelsList }) {
+  const available = useMemo(() => data.models.filter((m) => m.available), [data]);
+  const [key, setKey] = useState("");
+  const [vals, setVals] = useState<{ temperature: string; maxTokens: string; contextWindow: string }>({ temperature: "", maxTokens: "", contextWindow: "" });
+  const [busy, setBusy] = useState(false);
+  const sel = available.find((m) => `${m.provider}/${m.id}` === key);
+  useEffect(() => {
+    if (!sel) return;
+    call<any>("models.getOverride", { provider: sel.provider, id: sel.id })
+      .then((o) => setVals({ temperature: o?.samplingParams?.temperature?.toString() ?? "", maxTokens: o?.maxTokens?.toString() ?? "", contextWindow: o?.contextWindow?.toString() ?? "" }))
+      .catch(() => setVals({ temperature: "", maxTokens: "", contextWindow: "" }));
+  }, [key]);
+  if (!available.length) return <p className="muted">Configure a provider to tune its models.</p>;
+  const save = async () => {
+    if (!sel) return;
+    setBusy(true);
+    try {
+      await call("models.setOverride", { provider: sel.provider, id: sel.id, temperature: vals.temperature, maxTokens: vals.maxTokens, contextWindow: vals.contextWindow });
+      toast("Model settings saved");
+      refreshState();
+    } catch (e: any) {
+      toast(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = (k: keyof typeof vals, label: string, placeholder: string) => (
+    <label className="kv" style={{ gap: 12 }}>
+      <span>{label}</span>
+      <input className="mono" style={{ width: 140, border: "0.5px solid var(--border-strong)", borderRadius: 8, padding: "5px 9px", background: "transparent" }} inputMode="decimal" placeholder={placeholder} value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} />
+    </label>
+  );
+  return (
+    <div>
+      <select value={key} onChange={(e) => setKey(e.target.value)} style={{ width: "100%", padding: "7px 9px", borderRadius: 9, border: "0.5px solid var(--border-strong)", background: "transparent", marginBottom: 6 }}>
+        <option value="">Choose a model…</option>
+        {available.map((m) => (
+          <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+            {m.provider} · {m.name}
+          </option>
+        ))}
+      </select>
+      {sel && (
+        <>
+          {field("temperature", "Temperature (0–2, OpenAI-compatible APIs)", "default")}
+          {field("maxTokens", "Max output tokens", "default")}
+          {field("contextWindow", "Context window", sel.contextWindow ? String(sel.contextWindow) : "default")}
+          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 10 }}>
+            <button className="btn primary" disabled={busy} onClick={save}>Save</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ModelsPane({ focus }: { focus?: string }) {
   const [data, setData] = useState<ModelsList | null>(null);
   const [f, setF] = useState(focus ?? "");
@@ -373,6 +430,9 @@ export function ModelsPane({ focus }: { focus?: string }) {
       <h3>Custom & local models</h3>
       <p className="muted" style={{ margin: "0 0 10px" }}>Any OpenAI- or Anthropic-compatible endpoint, including Ollama and LM Studio on this machine.</p>
       <CustomProvider onData={setData} />
+      <h3>Model settings</h3>
+      <p className="muted" style={{ margin: "0 0 10px" }}>Saved as pi model overrides, so the pi CLI uses them too. Leave a field empty for the default.</p>
+      <ModelSettings data={data} />
     </>
   );
 }

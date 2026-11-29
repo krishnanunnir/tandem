@@ -110,8 +110,8 @@ export async function openSession(path: string) {
   if (st) applyState(st);
 }
 
-export async function renameSession(name: string) {
-  const st = await act<State>("session.rename", { name });
+export async function renameSession(name: string, path?: string) {
+  const st = await act<State>("session.rename", path ? { name, path } : { name });
   if (st) {
     applyState(st);
     app.active?.bumpSessions();

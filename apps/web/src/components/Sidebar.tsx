@@ -97,8 +97,7 @@ const SessionRow = memo(function SessionRow({ s, active, depth, onChanged }: { s
               setMenu(null);
               const name = prompt("Rename session", s.name || s.title);
               if (!name?.trim()) return;
-              if (!active) await openSession(s.path);
-              await renameSession(name.trim());
+              await renameSession(name.trim(), active ? undefined : s.path);
             }}
           >
             <Icon name="edit" />

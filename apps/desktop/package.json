@@ -47,10 +47,6 @@
         "to": "web"
       },
       {
-        "from": "../legacy-web",
-        "to": "legacy-web"
-      },
-      {
         "from": "../../target/release",
         "to": "bin",
         "filter": [
@@ -76,7 +72,11 @@
       "target": [
         "AppImage",
         "deb"
-      ]
-    }
-  }
+      ],
+      "executableName": "harness"
+    },
+    "executableName": "harness",
+    "publish": null
+  },
+  "author": "Harness contributors"
 }

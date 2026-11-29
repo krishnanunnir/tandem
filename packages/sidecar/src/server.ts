@@ -23,11 +23,16 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..", "..");
 const MAX_BODY = 32 << 20; // images can be large
 
-/** The built React frontend if present, else the single-file legacy UI. */
-export function defaultWebDir() {
-  const candidates = [process.env.HARNESS_WEB_DIR, path.join(REPO, "apps", "web", "dist"), path.join(REPO, "apps", "legacy-web")];
-  return candidates.find((d) => d && fs.existsSync(path.join(d, "index.html")))!;
+/** The built React frontend (apps/web/dist), or HARNESS_WEB_DIR. */
+export function defaultWebDir(): string | undefined {
+  const candidates = [process.env.HARNESS_WEB_DIR, path.join(REPO, "apps", "web", "dist")];
+  return candidates.find((d) => d && fs.existsSync(path.join(d, "index.html")));
 }
+
+const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Harness</title>
+<body style="font:15px/1.6 system-ui;max-width:560px;margin:15vh auto;padding:0 20px;color:#3d3d3a">
+<h1 style="font:400 28px Georgia,serif">The Harness UI isn't built yet</h1>
+<p>Run <code>npm run build:web</code> in the repository, then reload this page.</p></body>`;
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -135,6 +140,7 @@ export function createServer(app: App, opts: ServerOptions) {
   const servePage = (res: http.ServerResponse, lanClient: boolean) => {
     const key = lanClient ? "lan" : "local";
     let page = process.env.HARNESS_DEV ? undefined : pageCache.get(key);
+    if (!webDir) return send(res, 200, NOT_BUILT, "text/html; charset=utf-8", { "Content-Security-Policy": CSP });
     if (!page) {
       const html = fs.readFileSync(path.join(webDir, "index.html"), "utf8")
         // LAN browsers get no token: they must pair first.
@@ -147,6 +153,7 @@ export function createServer(app: App, opts: ServerOptions) {
   };
 
   const serveStatic = (res: http.ServerResponse, pathname: string) => {
+    if (!webDir) return false;
     const rel = decodeURIComponent(pathname).replace(/^\/+/, "");
     const file = path.resolve(webDir, rel);
     if (!file.startsWith(path.resolve(webDir) + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
