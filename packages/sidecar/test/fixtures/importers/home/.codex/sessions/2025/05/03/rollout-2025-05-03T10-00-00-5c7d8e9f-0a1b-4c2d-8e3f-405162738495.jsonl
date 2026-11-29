@@ -1,0 +1,9 @@
+{"id":"5c7d8e9f-0a1b-4c2d-8e3f-405162738495","timestamp":"2025-05-03T10:00:00.000Z","instructions":null}
+{"record_type":"state"}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>\n  <cwd>/work/legacy-tool</cwd>\n</environment_context>"}]}
+{"type":"message","role":"user","content":[{"type":"input_text","text":"list the files here"}]}
+{"type":"local_shell_call","id":"lsh_1","call_id":"call_ls1","status":"completed","action":{"type":"exec","command":["ls","-la"],"timeout_ms":10000}}
+{"type":"function_call_output","call_id":"call_ls1","output":"total 8\n-rw-r--r-- 1 me me 12 README.md\n"}
+{"record_type":"state"}
+{"type":"message","role":"assistant","content":[{"type":"output_text","text":"There is only a README.md."}]}
+not json at all

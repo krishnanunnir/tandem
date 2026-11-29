@@ -1,0 +1,11 @@
+{
+  "id": "ses_6f1a2b3c4ffeA1b2C3d4E5f6G7",
+  "version": "0.15.4",
+  "projectID": "4b0ea68d7af9a6031a7ffda7ad66e0cb83315750",
+  "directory": "/work/web-ui",
+  "title": "Fix flaky date picker test",
+  "time": {
+    "created": 1762941700000,
+    "updated": 1762941790000
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "id": "prt_a01b02c04108Bh",
+  "sessionID": "ses_6f1a2b3c4ffeA1b2C3d4E5f6G7",
+  "messageID": "msg_a01b02c04001Bb",
+  "type": "tool",
+  "callID": "toolu_oc_edit1",
+  "tool": "edit",
+  "state": {
+    "status": "completed",
+    "input": {
+      "filePath": "/work/web-ui/src/DatePicker.test.tsx",
+      "oldString": "pick(new Date())",
+      "newString": "pick(new Date('2025-01-15'))"
+    },
+    "output": "",
+    "title": "src/DatePicker.test.tsx",
+    "metadata": {
+      "diff": "@@ -1 +1 @@"
+    },
+    "time": {
+      "start": 1762941710000,
+      "end": 1762941710100
+    }
+  }
+}

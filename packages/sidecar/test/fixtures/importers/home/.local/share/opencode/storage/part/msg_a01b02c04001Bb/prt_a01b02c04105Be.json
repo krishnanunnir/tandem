@@ -1,0 +1,20 @@
+{
+  "id": "prt_a01b02c04105Be",
+  "sessionID": "ses_6f1a2b3c4ffeA1b2C3d4E5f6G7",
+  "messageID": "msg_a01b02c04001Bb",
+  "type": "tool",
+  "callID": "toolu_oc_bash1",
+  "tool": "bash",
+  "state": {
+    "status": "error",
+    "input": {
+      "command": "npx vitest run src/DatePicker.test.tsx",
+      "description": "Run the date picker test"
+    },
+    "error": "Error: command exited with code 1",
+    "time": {
+      "start": 1762941702400,
+      "end": 1762941709000
+    }
+  }
+}

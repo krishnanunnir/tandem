@@ -1,0 +1,8 @@
+{
+  "id": "prt_a01b02c03102Ab",
+  "sessionID": "ses_6f1a2b3c4ffeA1b2C3d4E5f6G7",
+  "messageID": "msg_a01b02c03001Aa",
+  "type": "text",
+  "synthetic": true,
+  "text": "Called the Read tool with the following input: {\"filePath\":\"/work/web-ui/src/DatePicker.test.tsx\"}"
+}
