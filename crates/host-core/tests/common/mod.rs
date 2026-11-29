@@ -30,7 +30,7 @@ pub fn tmp() -> Tmp {
     let n = N.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("harness-core-{}-{}-{}", std::process::id(), n, host_core::audit::now_ms()));
     fs::create_dir_all(dir.join("proj")).unwrap();
-    let dir = fs::canonicalize(dir).unwrap();
+    let dir = host_core::paths::canonical(&dir).unwrap();
     Tmp { root: dir.join("proj"), rules: dir.join("rules.json"), policy: dir.join("policy.json"), dir }
 }
 
