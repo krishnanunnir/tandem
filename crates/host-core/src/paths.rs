@@ -142,6 +142,26 @@ pub fn display(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// `fs::canonicalize`, minus Windows' verbatim prefix: `\\?\C:\x` becomes `C:\x` and
+/// `\\?\UNC\server\share` becomes `\\server\share`, so paths match what Node and users see.
+/// (canonicalize also expands 8.3 short names; the Node side uses the native realpath to match.)
+pub fn canonical(p: &Path) -> std::io::Result<PathBuf> {
+    let c = fs::canonicalize(p)?;
+    #[cfg(windows)]
+    {
+        let s = c.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{rest}")));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return Ok(PathBuf::from(rest));
+            }
+        }
+    }
+    Ok(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,25 +187,4 @@ mod tests {
         assert!(!is_inside_parity(root, Path::new("/r/p/..x")));
         assert!(is_inside(root, Path::new("/r/p/..x")));
     }
-}
-
-
-/// `fs::canonicalize`, minus Windows' verbatim prefix: `\\?\C:\x` becomes `C:\x` and
-/// `\\?\UNC\server\share` becomes `\\server\share`, so paths match what Node and users see.
-/// (canonicalize also expands 8.3 short names; the Node side uses the native realpath to match.)
-pub fn canonical(p: &Path) -> std::io::Result<PathBuf> {
-    let c = fs::canonicalize(p)?;
-    #[cfg(windows)]
-    {
-        let s = c.to_string_lossy();
-        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-            return Ok(PathBuf::from(format!(r"\\{rest}")));
-        }
-        if let Some(rest) = s.strip_prefix(r"\\?\") {
-            if rest.as_bytes().get(1) == Some(&b':') {
-                return Ok(PathBuf::from(rest));
-            }
-        }
-    }
-    Ok(c)
 }
