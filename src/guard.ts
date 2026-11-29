@@ -1,0 +1,328 @@
+/**
+ * Permission guard: decides whether each tool call pi wants to make may run.
+ *
+ * pi itself never asks before a tool call. Harness installs this guard as a
+ * `tool_call` hook, so every call is checked here first and, when needed,
+ * paused until the user answers in the UI.
+ *
+ * Modes (cycled with Shift+Tab in the UI):
+ *   ask          read-only tools run inside the project; edits and commands ask
+ *   acceptEdits  edits inside the project run; commands still ask
+ *   plan         read-only: edits and commands are refused, the agent plans
+ *   bypass       everything runs (still logged), nothing asks
+ *
+ * In every mode but bypass, paths outside the project root ask first, and
+ * writes to sensitive paths (.git, .env*, keys) always ask.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+
+export type Mode = "ask" | "acceptEdits" | "plan" | "bypass";
+export const MODES: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
+
+export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const EDIT_TOOLS = new Set(["edit", "write"]);
+
+export interface Rule {
+  /** e.g. "tool:edit", "bash:npm test", "dir:/abs/path" */
+  key: string;
+  label: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  toolCallId: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  reason: string;
+  warning?: string;
+  /** Rule the user may save with "don't ask again"; absent when unsafe to offer. */
+  rule?: Rule;
+  createdAt: number;
+}
+
+export interface Decision {
+  allow: boolean;
+  remember?: "session" | "project";
+  feedback?: string;
+}
+
+export interface Verdict {
+  action: "allow" | "ask" | "deny";
+  reason: string;
+  warning?: string;
+  rule?: Rule;
+}
+
+const SENSITIVE = [
+  /(^|\/)\.git(\/|$)/,
+  /(^|\/)\.env(\.|$)/,
+  /(^|\/)\.ssh(\/|$)/,
+  /(^|\/)(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/,
+  /\.(pem|key|p12|pfx)$/,
+  /(^|\/)\.npmrc$/,
+  /(^|\/)\.pypirc$/,
+  /(^|\/)\.netrc$/,
+];
+
+const DANGEROUS_BASH: [RegExp, string][] = [
+  [/\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b/i, "recursive force delete"],
+  [/\bsudo\b|\bdoas\b/, "runs as root"],
+  [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python3?|node)\b/, "pipes a download into a shell"],
+  [/\bgit\s+push\b[^\n]*(--force|-f\b)/, "force push"],
+  [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/, "discards local changes"],
+  [/\bmkfs\b|\bdd\s+if=|>\s*\/dev\/sd/, "writes to a disk device"],
+  [/\bchmod\s+(-R\s+)?777\b/, "makes files world-writable"],
+  [/:\(\)\s*\{\s*:\|:&\s*\};:/, "fork bomb"],
+];
+
+const PATH_KEYS = ["path", "file", "file_path", "dir", "directory", "cwd"];
+
+/** Resolve a path the way the tool will, following symlinks of existing parents. */
+export function realResolve(cwd: string, p: string): string {
+  const expanded = p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
+  let abs = path.resolve(cwd, expanded);
+  // Walk up to the first existing ancestor and resolve symlinks there.
+  let probe = abs;
+  const rest: string[] = [];
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) break;
+    rest.unshift(path.basename(probe));
+    probe = parent;
+  }
+  try {
+    abs = path.join(fs.realpathSync(probe), ...rest);
+  } catch {
+    /* keep lexical path */
+  }
+  return abs;
+}
+
+export function isInside(root: string, abs: string): boolean {
+  const rel = path.relative(root, abs);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+export function toolPaths(input: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const k of PATH_KEYS) {
+    const v = input?.[k];
+    if (typeof v === "string" && v.trim()) out.push(v);
+  }
+  return out;
+}
+
+/** Simple single commands get a reusable prefix rule; compound ones never do. */
+export function bashPrefix(command: string): string | undefined {
+  const c = command.trim();
+  if (!c || /[;&|`<>]|\$\(|\n/.test(c)) return undefined;
+  const tokens = c.split(/\s+/);
+  if (tokens.some((t) => /^[A-Z_][A-Z0-9_]*=/.test(t))) return undefined;
+  const takeTwo = tokens.length > 1 && !tokens[1].startsWith("-") && /^[\w:.@/-]+$/.test(tokens[1]);
+  return (takeTwo ? tokens.slice(0, 2) : tokens.slice(0, 1)).join(" ");
+}
+
+export function bashWarning(command: string): string | undefined {
+  for (const [rx, why] of DANGEROUS_BASH) if (rx.test(command)) return why;
+  return undefined;
+}
+
+export class Guard {
+  cwd: string;
+  root: string;
+  mode: Mode = "ask";
+  sessionRules = new Set<string>();
+  projectRules = new Set<string>();
+  pending = new Map<string, { req: ApprovalRequest; resolve: (d: Decision) => void }>();
+  onRequest: (req: ApprovalRequest) => void = () => {};
+  onResolved: (id: string, d: Decision) => void = () => {};
+  onModeChange: (mode: Mode) => void = () => {};
+  private rulesFile: string;
+
+  constructor(cwd: string, rulesFile: string) {
+    this.cwd = cwd;
+    this.root = realResolve(cwd, ".");
+    this.rulesFile = rulesFile;
+    this.loadProjectRules();
+  }
+
+  private loadProjectRules() {
+    try {
+      const all = JSON.parse(fs.readFileSync(this.rulesFile, "utf8"));
+      for (const k of all?.[this.root] ?? []) if (typeof k === "string") this.projectRules.add(k);
+    } catch {
+      /* no saved rules yet */
+    }
+  }
+
+  private saveProjectRules() {
+    let all: Record<string, string[]> = {};
+    try {
+      all = JSON.parse(fs.readFileSync(this.rulesFile, "utf8")) ?? {};
+    } catch {
+      /* new file */
+    }
+    all[this.root] = [...this.projectRules].sort();
+    fs.mkdirSync(path.dirname(this.rulesFile), { recursive: true });
+    const tmp = this.rulesFile + "." + process.pid + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.rulesFile);
+  }
+
+  setMode(mode: Mode) {
+    if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
+    this.mode = mode;
+    this.onModeChange(mode);
+  }
+
+  rules() {
+    return { session: [...this.sessionRules].sort(), project: [...this.projectRules].sort() };
+  }
+
+  removeRule(key: string) {
+    this.sessionRules.delete(key);
+    if (this.projectRules.delete(key)) this.saveProjectRules();
+  }
+
+  private hasRule(key: string) {
+    return this.sessionRules.has(key) || this.projectRules.has(key);
+  }
+
+  /** Pure policy: what should happen to this call right now? */
+  evaluate(toolName: string, input: Record<string, unknown>): Verdict {
+    if (this.mode === "bypass") return { action: "allow", reason: "bypass mode" };
+
+    const paths = toolPaths(input).map((p) => realResolve(this.cwd, p));
+    const outside = paths.filter((p) => !isInside(this.root, p));
+    const sensitive = paths.filter((p) => SENSITIVE.some((rx) => rx.test(p)));
+
+    if (READ_ONLY_TOOLS.has(toolName)) {
+      if (!outside.length) return { action: "allow", reason: "read-only inside the project" };
+      const dir = path.dirname(outside[0]);
+      const key = `dir:${dir}`;
+      if (this.hasRule(key)) return { action: "allow", reason: "folder allowed" };
+      return {
+        action: "ask",
+        reason: `Reads outside the project: ${outside[0]}`,
+        rule: { key, label: `reads in ${dir}` },
+      };
+    }
+
+    if (EDIT_TOOLS.has(toolName)) {
+      if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
+      if (outside.length) {
+        return { action: "ask", reason: `Writes outside the project: ${outside[0]}`, warning: "outside the project" };
+      }
+      if (sensitive.length) {
+        return { action: "ask", reason: `Writes a sensitive file: ${path.relative(this.root, sensitive[0])}`, warning: "sensitive file" };
+      }
+      if (this.mode === "acceptEdits" || this.hasRule("tool:edits")) return { action: "allow", reason: "edits accepted" };
+      return { action: "ask", reason: "Edits a file", rule: { key: "tool:edits", label: "all file edits" } };
+    }
+
+    if (toolName === "bash") {
+      if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
+      const command = String(input?.command ?? "");
+      const warning = bashWarning(command);
+      const prefix = bashPrefix(command);
+      if (!warning && prefix && this.hasRule(`bash:${prefix}`)) return { action: "allow", reason: `\`${prefix}\` allowed` };
+      return {
+        action: "ask",
+        reason: "Runs a shell command",
+        warning,
+        rule: !warning && prefix ? { key: `bash:${prefix}`, label: `\`${prefix}\` commands` } : undefined,
+      };
+    }
+
+    // Extension, MCP and other tools: unknown side effects.
+    if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
+    const key = `tool:${toolName}`;
+    if (this.hasRule(key)) return { action: "allow", reason: `${toolName} allowed` };
+    return { action: "ask", reason: `Uses the ${toolName} tool`, rule: { key, label: `the ${toolName} tool` } };
+  }
+
+  /** Called from pi's tool_call hook. Resolves when the call may proceed or is refused. */
+  async check(
+    toolCallId: string,
+    toolName: string,
+    input: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ block: true; reason: string } | undefined> {
+    const v = this.evaluate(toolName, input);
+    if (v.action === "allow") return undefined;
+    if (v.action === "deny") return { block: true, reason: v.reason };
+
+    const req: ApprovalRequest = {
+      id: randomUUID(),
+      toolCallId,
+      toolName,
+      input,
+      reason: v.reason,
+      warning: v.warning,
+      rule: v.rule,
+      createdAt: Date.now(),
+    };
+    const decision = await new Promise<Decision>((resolve) => {
+      const done = (d: Decision) => {
+        if (!this.pending.has(req.id)) return;
+        this.pending.delete(req.id);
+        signal?.removeEventListener("abort", onAbort);
+        this.onResolved(req.id, d);
+        resolve(d);
+      };
+      const onAbort = () => done({ allow: false, feedback: "interrupted" });
+      this.pending.set(req.id, { req, resolve: done });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.onRequest(req);
+      if (signal?.aborted) onAbort();
+    });
+
+    if (decision.allow && decision.remember && req.rule) {
+      if (req.rule.key === "tool:edits" && decision.remember === "session") {
+        this.setMode("acceptEdits");
+      } else {
+        this.sessionRules.add(req.rule.key);
+        if (decision.remember === "project") {
+          this.projectRules.add(req.rule.key);
+          this.saveProjectRules();
+        }
+      }
+    }
+    if (decision.allow) return undefined;
+    const why = decision.feedback?.trim();
+    return {
+      block: true,
+      reason: why && why !== "interrupted"
+        ? `The user declined this ${toolName} call and said: ${why}`
+        : `The user declined this ${toolName} call. Stop and wait for instructions instead of retrying.`,
+    };
+  }
+
+  resolve(id: string, decision: Decision): boolean {
+    const p = this.pending.get(id);
+    if (!p) return false;
+    p.resolve(decision);
+    return true;
+  }
+
+  pendingRequests(): ApprovalRequest[] {
+    return [...this.pending.values()].map((p) => p.req);
+  }
+
+  cancelAll(feedback = "interrupted") {
+    for (const p of [...this.pending.values()]) p.resolve({ allow: false, feedback });
+  }
+}
+
+export const PLAN_REFUSAL =
+  "Plan mode is active: the workspace is read-only. Investigate with read-only tools, then present a " +
+  "concise, numbered implementation plan and wait for the user to approve it before changing anything.";
+
+export const PLAN_PROMPT =
+  "\n\n## Plan mode\nYou are in PLAN MODE. Do not edit files or run commands that change anything. " +
+  "Use read-only tools (read, grep, find, ls) to understand the code, then reply with a clear, numbered " +
+  "implementation plan (files to change, what changes, how you will verify). End by asking the user to approve it.";

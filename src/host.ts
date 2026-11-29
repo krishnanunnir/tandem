@@ -1,0 +1,570 @@
+/**
+ * Workspace host: owns one pi agent runtime for a project folder, installs
+ * the permission guard, and turns pi's event stream into a compact wire
+ * format for the browser.
+ */
+
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  createAgentSessionFromServices,
+  createAgentSessionRuntime,
+  createAgentSessionServices,
+  getAgentDir,
+  ModelRuntime,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
+import { Guard, PLAN_PROMPT } from "./guard.ts";
+import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
+
+/** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
+export const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+
+/** Project-supplied pi resources that require a trust decision before loading. */
+export function projectResources(cwd: string): string[] {
+  const found: string[] = [];
+  const pi = path.join(cwd, ".pi");
+  for (const f of ["settings.json", "mcp.json", "extensions", "skills", "prompts", "themes", "SYSTEM.md", "APPEND_SYSTEM.md"]) {
+    if (fs.existsSync(path.join(pi, f))) found.push(".pi/" + f);
+  }
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, ".agents", "skills"))) {
+      found.push(path.relative(cwd, path.join(dir, ".agents", "skills")) || ".agents/skills");
+      break;
+    }
+    if (path.dirname(dir) === dir) break;
+  }
+  return found;
+}
+
+export const HARNESS_DIR = process.env.HARNESS_HOME || path.join(os.homedir(), ".harness");
+
+export interface HostOptions {
+  cwd: string;
+  agentDir?: string;
+  /** Skip startup network requests (model catalog refresh). */
+  offline?: boolean;
+  /** Trust project-local pi resources (.pi/extensions, skills, settings). */
+  trustProject?: boolean;
+  /** Called before the first session is created, e.g. to register a demo provider. */
+  setupModels?: (rt: ModelRuntime) => Promise<{ provider: string; id: string } | void> | { provider: string; id: string } | void;
+  /** Keep sessions in memory only (tests). */
+  ephemeral?: boolean;
+}
+
+export type WireEvent = Record<string, unknown> & { t: string };
+
+const MAX_TEXT = 60_000;
+const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + `\n… [${s.length - n} more characters]` : s);
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((b: any) => (b?.type === "text" ? b.text : b?.type === "image" ? "[image]" : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function slimDetails(details: any): any {
+  if (!details || typeof details !== "object") return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(details)) {
+    if (typeof v === "string") out[k] = clip(v, 40_000);
+    else if (typeof v === "number" || typeof v === "boolean") out[k] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Convert a pi AgentMessage into the small shape the UI renders. */
+export function wireMessage(m: any): Record<string, unknown> | undefined {
+  switch (m?.role) {
+    case "user":
+      return { role: "user", text: textOf(m.content), images: Array.isArray(m.content) ? m.content.filter((b: any) => b.type === "image").length : 0, ts: m.timestamp };
+    case "assistant":
+      return {
+        role: "assistant",
+        ts: m.timestamp,
+        model: m.model,
+        provider: m.provider,
+        stop: m.stopReason,
+        error: m.errorMessage,
+        usage: m.usage ? { input: m.usage.input, output: m.usage.output, cost: m.usage.cost?.total } : undefined,
+        blocks: (m.content ?? []).map((b: any) =>
+          b.type === "text" ? { k: "text", text: b.text }
+          : b.type === "thinking" ? { k: "thinking", text: b.thinking ?? "", redacted: !!b.redacted }
+          : b.type === "toolCall" ? { k: "tool", id: b.id, name: b.name, args: b.arguments ?? {} }
+          : { k: "other" }),
+      };
+    case "toolResult":
+      return { role: "toolResult", id: m.toolCallId, name: m.toolName, isError: !!m.isError, text: clip(textOf(m.content)), details: slimDetails(m.details), ts: m.timestamp };
+    case "bashExecution":
+      return { role: "bash", command: m.command, output: clip(m.output ?? ""), exitCode: m.exitCode, cancelled: m.cancelled, ts: m.timestamp };
+    case "compactionSummary":
+      return { role: "compaction", summary: m.summary, tokensBefore: m.tokensBefore, ts: m.timestamp };
+    case "branchSummary":
+      return { role: "branch", summary: m.summary, ts: m.timestamp };
+    case "custom":
+      return m.display ? { role: "custom", customType: m.customType, text: textOf(m.content), ts: m.timestamp } : undefined;
+    default:
+      return undefined;
+  }
+}
+
+function git(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("git", args, { cwd, timeout: 3000, maxBuffer: 4 << 20 }, (err, out) => resolve(err ? "" : out.trim()));
+  });
+}
+
+export class Host {
+  readonly cwd: string;
+  readonly agentDir: string;
+  readonly guard: Guard;
+  runtime!: AgentSessionRuntime;
+  modelRuntime!: ModelRuntime;
+  private opts: HostOptions;
+  private listeners = new Set<(ev: WireEvent) => void>();
+  private unsubscribe?: () => void;
+  private msgSeq = 0;
+  private liveId: string | null = null;
+  private branch = "";
+  private trustNeeded = false;
+  private trusted: boolean;
+  lastError: string | null = null;
+  /** True from the moment a prompt is accepted until pi settles (covers pi's async start). */
+  private running = false;
+
+  constructor(opts: HostOptions) {
+    this.opts = opts;
+    this.cwd = path.resolve(opts.cwd);
+    this.agentDir = opts.agentDir ?? getAgentDir();
+    this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"));
+    this.trusted = !!opts.trustProject || this.savedTrust().includes(this.guard.root);
+    this.trustNeeded = projectResources(this.cwd).length > 0;
+    this.guard.onRequest = (req) => this.emit({ t: "approval", req: this.wireApproval(req) });
+    this.guard.onResolved = (id, d) => this.emit({ t: "approval_done", id, allow: d.allow });
+    this.guard.onModeChange = (mode) => this.emit({ t: "state", state: this.state() });
+  }
+
+  get session(): AgentSession {
+    return this.runtime.session;
+  }
+
+  static async create(opts: HostOptions): Promise<Host> {
+    const host = new Host(opts);
+    await host.init();
+    return host;
+  }
+
+  private savedTrust(): string[] {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(HARNESS_DIR, "trust.json"), "utf8"))?.trusted ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async init() {
+    this.modelRuntime = await ModelRuntime.create({
+      authPath: path.join(this.agentDir, "auth.json"),
+      modelsPath: path.join(this.agentDir, "models.json"),
+      allowModelNetwork: !this.opts.offline,
+    });
+    const preferred = await this.opts.setupModels?.(this.modelRuntime);
+    const guard = this.guard;
+    const host = this;
+    const agentDir = this.agentDir;
+    const modelRuntime = this.modelRuntime;
+
+    const factory = async ({ cwd, sessionManager, sessionStartEvent }: any) => {
+      const services = await createAgentSessionServices({
+        cwd,
+        agentDir,
+        modelRuntime,
+        resourceLoaderOptions: {
+          extensionFactories: [{
+            name: "harness",
+            hidden: true,
+            factory: (pi: any) => {
+              pi.on("tool_call", async (ev: any, ctx: any) => guard.check(ev.toolCallId, ev.toolName, ev.input ?? {}, ctx?.signal));
+              pi.on("before_agent_start", async (ev: any) => (guard.mode === "plan" ? { systemPrompt: ev.systemPrompt + PLAN_PROMPT } : undefined));
+            },
+          }],
+        },
+        resourceLoaderReloadOptions: {
+          resolveProjectTrust: async () => host.trusted,
+        },
+      } as any);
+      let model: any;
+      if (preferred) model = modelRuntime.getModel(preferred.provider, preferred.id);
+      const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, tools: DEFAULT_TOOLS, ...(model ? { model } : {}) });
+      return { ...created, services, diagnostics: services.diagnostics };
+    };
+
+    const sessionManager = this.opts.ephemeral ? SessionManager.inMemory(this.cwd) : SessionManager.create(this.cwd);
+    this.runtime = await createAgentSessionRuntime(factory as any, { cwd: this.cwd, agentDir, sessionManager });
+    this.runtime.setBeforeSessionInvalidate(() => this.guard.cancelAll());
+    await this.bind();
+    this.branch = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || (await git(this.cwd, ["rev-parse", "--short", "HEAD"]));
+  }
+
+  /** (Re)subscribe to the active session after creation or replacement. */
+  private async bind() {
+    this.unsubscribe?.();
+    const s = this.session;
+    await s.bindExtensions({});
+    this.liveId = null;
+    this.running = s.isStreaming;
+    this.unsubscribe = s.subscribe((ev: any) => this.onPiEvent(ev));
+    this.emit({ t: "reset", snapshot: this.snapshot() });
+  }
+
+  // ---------------------------------------------------------------- events
+
+  subscribe(fn: (ev: WireEvent) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(ev: WireEvent) {
+    for (const fn of this.listeners) {
+      try {
+        fn(ev);
+      } catch {
+        /* a broken client must not break the agent */
+      }
+    }
+  }
+
+  private onPiEvent(ev: any) {
+    switch (ev.type) {
+      case "agent_start":
+        this.lastError = null;
+        this.emit({ t: "busy", busy: true });
+        break;
+      case "message_start": {
+        if (ev.message?.role === "assistant") {
+          this.liveId = "m" + ++this.msgSeq;
+          this.emit({ t: "a_start", id: this.liveId, ts: ev.message.timestamp, model: ev.message.model });
+        }
+        break;
+      }
+      case "message_update": {
+        const a = ev.assistantMessageEvent;
+        if (!this.liveId || !a) break;
+        if (a.type === "text_delta") this.emit({ t: "delta", id: this.liveId, i: a.contentIndex, k: "text", d: a.delta });
+        else if (a.type === "thinking_delta") this.emit({ t: "delta", id: this.liveId, i: a.contentIndex, k: "thinking", d: a.delta });
+        else if (a.type === "toolcall_start") {
+          const tc = a.partial?.content?.[a.contentIndex];
+          this.emit({ t: "tc_start", id: this.liveId, i: a.contentIndex, name: tc?.name });
+        }
+        break;
+      }
+      case "message_end": {
+        const w = wireMessage(ev.message);
+        if (!w) break;
+        if (w.role === "assistant") {
+          this.emit({ t: "a_end", id: this.liveId ?? "m" + ++this.msgSeq, msg: w });
+          this.liveId = null;
+          if (w.error && w.stop === "error") this.lastError = String(w.error);
+        } else if (w.role !== "toolResult") {
+          this.emit({ t: "msg", msg: w });
+        }
+        break;
+      }
+      case "tool_execution_start":
+        this.emit({ t: "tool_start", id: ev.toolCallId, name: ev.toolName, args: ev.args ?? {}, parent: ev.parentToolCallId });
+        break;
+      case "tool_execution_update": {
+        const text = textOf(ev.partialResult?.content);
+        if (text) this.emit({ t: "tool_update", id: ev.toolCallId, text: text.length > 8000 ? "…" + text.slice(-8000) : text });
+        break;
+      }
+      case "tool_execution_end":
+        this.emit({
+          t: "tool_end",
+          id: ev.toolCallId,
+          name: ev.toolName,
+          isError: !!ev.isError,
+          text: clip(textOf(ev.result?.content)),
+          details: slimDetails(ev.result?.details),
+          ms: ev.durationMs,
+        });
+        break;
+      case "queue_update":
+        this.emit({ t: "queue", steering: [...ev.steering], followUp: [...ev.followUp] });
+        break;
+      case "compaction_start":
+        this.emit({ t: "compaction", phase: "start", reason: ev.reason });
+        break;
+      case "compaction_end":
+        this.emit({ t: "compaction", phase: "end", reason: ev.reason, aborted: ev.aborted, error: ev.errorMessage });
+        if (!ev.aborted && ev.result) this.emit({ t: "reset", snapshot: this.snapshot() });
+        break;
+      case "auto_retry_start":
+        this.emit({ t: "retry", attempt: ev.attempt, max: ev.maxAttempts, delayMs: ev.delayMs, error: ev.errorMessage });
+        break;
+      case "agent_settled":
+        this.running = false;
+        this.emit({ t: "idle", aborted: ev.aborted, error: this.lastError });
+        this.emit({ t: "state", state: this.state() });
+        break;
+      case "session_info_changed":
+      case "thinking_level_changed":
+        this.emit({ t: "state", state: this.state() });
+        break;
+    }
+  }
+
+  private wireApproval(req: ApprovalRequest) {
+    return { ...req, input: req.input };
+  }
+
+  // ---------------------------------------------------------------- state
+
+  state() {
+    const s = this.session;
+    const m: any = s.model;
+    let context: any;
+    let stats: any;
+    try {
+      context = s.getContextUsage();
+      const st = s.getSessionStats();
+      stats = { cost: st.cost, tokens: st.tokens.total, toolCalls: st.toolCalls };
+    } catch {
+      /* stats are best-effort */
+    }
+    return {
+      cwd: this.cwd,
+      project: path.basename(this.cwd) || this.cwd,
+      branch: this.branch,
+      sessionId: s.sessionId,
+      sessionFile: s.sessionFile,
+      name: s.sessionName,
+      model: m ? { provider: m.provider, id: m.id, name: m.name ?? m.id, reasoning: !!m.reasoning, contextWindow: m.contextWindow } : null,
+      thinking: s.thinkingLevel,
+      thinkingLevels: s.supportsThinking() ? s.getAvailableThinkingLevels() : [],
+      busy: this.running || s.isStreaming,
+      compacting: s.isCompacting,
+      queue: { steering: [...s.getSteeringMessages()], followUp: [...s.getFollowUpMessages()] },
+      context,
+      stats,
+      mode: this.guard.mode,
+      rules: this.guard.rules(),
+      trust: { needed: this.trustNeeded, trusted: this.trusted, resources: this.trustNeeded ? projectResources(this.cwd) : [] },
+      tools: s.getActiveToolNames(),
+      autoCompaction: s.autoCompactionEnabled,
+      modelError: this.modelRuntime.getError() ?? null,
+    };
+  }
+
+  snapshot() {
+    const messages = this.session.messages.map(wireMessage).filter(Boolean);
+    return { state: this.state(), messages, approvals: this.guard.pendingRequests().map((r) => this.wireApproval(r)) };
+  }
+
+  // ---------------------------------------------------------------- commands
+
+  /** Send a prompt. While busy, `as` decides whether it steers or queues. */
+  async prompt(text: string, as?: "steer" | "followUp") {
+    const s = this.session;
+    if (this.running || s.isStreaming || s.isCompacting) {
+      if (as === "steer") return s.steer(text);
+      return s.followUp(text);
+    }
+    this.running = true;
+    // Fire and forget: progress arrives as events.
+    s.prompt(text).then(() => { if (!s.isStreaming) this.running = false; }, (err: any) => {
+      this.running = false;
+      this.lastError = String(err?.message ?? err);
+      this.emit({ t: "error", text: this.lastError });
+      this.emit({ t: "idle", aborted: false, error: this.lastError });
+    });
+    return "started";
+  }
+
+  async abort() {
+    this.guard.cancelAll();
+    const s = this.session;
+    const queued = s.clearQueue?.();
+    await s.abort();
+    return queued;
+  }
+
+  approve(id: string, decision: Decision) {
+    return this.guard.resolve(id, decision);
+  }
+
+  setMode(mode: Mode) {
+    this.guard.setMode(mode);
+  }
+
+  async newSession() {
+    this.guard.cancelAll();
+    await this.runtime.newSession();
+    this.guard.sessionRules.clear();
+    await this.bind();
+  }
+
+  async openSession(file: string) {
+    const known = await this.listSessions();
+    if (!known.some((s) => s.path === file)) throw new Error("unknown session");
+    this.guard.cancelAll();
+    await this.runtime.switchSession(file);
+    this.guard.sessionRules.clear();
+    await this.bind();
+  }
+
+  forkPoints() {
+    return this.session.getUserMessagesForForking().map((p) => ({ entryId: p.entryId, text: p.text.slice(0, 200) }));
+  }
+
+  /** Branch the conversation from an earlier user message; returns its text for editing. */
+  async fork(entryId: string) {
+    this.guard.cancelAll();
+    const r: any = await this.runtime.fork(entryId);
+    await this.bind();
+    return r?.selectedText ?? r?.editorText ?? "";
+  }
+
+  rename(name: string) {
+    this.session.setSessionName(name.trim().slice(0, 120));
+  }
+
+  async compact(instructions?: string) {
+    await this.session.compact(instructions || undefined);
+  }
+
+  setThinking(level: string) {
+    this.session.setThinkingLevel(level as any);
+    this.emit({ t: "state", state: this.state() });
+  }
+
+  async setModel(provider: string, id: string) {
+    const model = this.modelRuntime.getModel(provider, id);
+    if (!model) throw new Error(`unknown model ${provider}/${id}`);
+    await this.session.setModel(model as any);
+    this.emit({ t: "state", state: this.state() });
+  }
+
+  async listModels() {
+    const availableModels = await this.modelRuntime.getAvailable();
+    const available = new Set(availableModels.map((m: any) => `${m.provider}/${m.id}`));
+    const ready = new Set(availableModels.map((m: any) => m.provider));
+    const stored = new Set((await this.modelRuntime.listCredentials()).map((c: any) => c.providerId ?? c.provider ?? c.id));
+    const providers = this.modelRuntime.getProviders().map((p: any) => ({
+      id: p.id,
+      name: p.name ?? p.id,
+      // stored: a key saved in pi's credential file; ready: usable (saved key or environment)
+      stored: stored.has(p.id),
+      configured: ready.has(p.id),
+      oauth: this.modelRuntime.isUsingOAuth(p.id),
+    }));
+    const models = this.modelRuntime.getModels().map((m: any) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name ?? m.id,
+      reasoning: !!m.reasoning,
+      contextWindow: m.contextWindow,
+      cost: m.cost ? { input: m.cost.input, output: m.cost.output } : undefined,
+      available: available.has(`${m.provider}/${m.id}`),
+    }));
+    return { providers, models };
+  }
+
+  async setApiKey(provider: string, key: string) {
+    if (!this.modelRuntime.getProvider(provider)) throw new Error(`unknown provider ${provider}`);
+    await this.modelRuntime.login(provider, "api_key", {
+      prompt: async (p: any) => (p.type === "secret" ? key : p.type === "select" ? p.options?.[0]?.id ?? "" : ""),
+      notify: () => {},
+    } as any);
+    await this.modelRuntime.settleCredentialWrites();
+  }
+
+  async removeApiKey(provider: string) {
+    await this.modelRuntime.logout(provider);
+  }
+
+  async listSessions() {
+    const list = await SessionManager.list(this.cwd);
+    return list
+      .map((s: any) => ({
+        path: s.path,
+        id: s.id,
+        name: s.name,
+        title: (s.name || s.firstMessage || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
+        created: +new Date(s.created),
+        modified: +new Date(s.modified),
+        messages: s.messageCount,
+        parent: s.parentSessionPath,
+      }))
+      .sort((a, b) => b.modified - a.modified);
+  }
+
+  async setTrust(trusted: boolean) {
+    const file = path.join(HARNESS_DIR, "trust.json");
+    const list = new Set(this.savedTrust());
+    if (trusted) list.add(this.guard.root);
+    else list.delete(this.guard.root);
+    fs.mkdirSync(HARNESS_DIR, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ trusted: [...list].sort() }, null, 2), { mode: 0o600 });
+    this.trusted = trusted;
+    await this.session.reload?.();
+    this.emit({ t: "state", state: this.state() });
+  }
+
+  /** Files for @-mentions: git-tracked when possible, else a bounded walk. */
+  async files(query: string, limit = 50): Promise<string[]> {
+    let all = (await git(this.cwd, ["ls-files", "--cached", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
+    if (!all.length) all = walk(this.cwd, 5000);
+    const q = query.toLowerCase();
+    if (!q) return all.slice(0, limit);
+    const scored: [number, string][] = [];
+    for (const f of all) {
+      const lf = f.toLowerCase();
+      const base = lf.slice(lf.lastIndexOf("/") + 1);
+      const score = base.startsWith(q) ? 0 : base.includes(q) ? 1 : lf.includes(q) ? 2 : fuzzy(lf, q) ? 3 : -1;
+      if (score >= 0) scored.push([score * 1000 + f.length, f]);
+    }
+    return scored.sort((a, b) => a[0] - b[0]).slice(0, limit).map((x) => x[1]);
+  }
+
+  async dispose() {
+    this.guard.cancelAll();
+    this.unsubscribe?.();
+    await this.runtime.dispose();
+  }
+}
+
+function fuzzy(s: string, q: string) {
+  let i = 0;
+  for (const c of s) if (c === q[i] && ++i === q.length) return true;
+  return false;
+}
+
+function walk(root: string, max: number): string[] {
+  const out: string[] = [];
+  const skip = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next", "target"]);
+  const stack = [""];
+  while (stack.length && out.length < max) {
+    const rel = stack.pop()!;
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (skip.has(e.name)) continue;
+      const r = rel ? rel + "/" + e.name : e.name;
+      if (e.isDirectory()) stack.push(r);
+      else out.push(r);
+      if (out.length >= max) break;
+    }
+  }
+  return out.sort();
+}
