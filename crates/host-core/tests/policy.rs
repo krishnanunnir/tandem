@@ -235,13 +235,45 @@ fn override_table_persists_and_clears() {
     let r = c.call("policy.setTool", &json!({"tool": "bash", "action": "deny"})).unwrap();
     assert_eq!(r, json!({"tools": {"bash": "deny"}}));
     let saved: Value = serde_json::from_str(&fs::read_to_string(&t.policy).unwrap()).unwrap();
-    assert_eq!(saved, json!({ t.root.to_str().unwrap(): {"tools": {"bash": "deny"}} }));
+    // Same global format as guard.ts `Policy`: shared by all projects.
+    assert_eq!(saved, json!({"tools": {"bash": "deny"}}));
     let c2 = core(&t);
     assert_eq!(c2.call("policy.get", &json!({})).unwrap(), json!({"tools": {"bash": "deny"}}));
-    assert_eq!(action(&c2, "bash", json!({"command": "ls"}), "ask"), "deny");
+    assert_eq!(eval(&c2, "bash", json!({"command": "ls"}), "ask"), json!({"action": "deny", "reason": "The bash tool is disabled in Harness settings."}));
     c2.call("policy.setTool", &json!({"tool": "bash", "action": null})).unwrap();
     assert_eq!(core(&t).call("policy.get", &json!({})).unwrap(), json!({"tools": {}}));
+    // c saw c2's change on disk (the file is shared, so it is reloaded when it changes).
+    assert_eq!(action(&c, "bash", json!({"command": "ls"}), "ask"), "ask");
     assert_eq!(c2.call("policy.setTool", &json!({"tool": "bash", "action": "maybe"})).unwrap_err().code, "invalid_params");
+}
+
+#[test]
+fn override_table_follows_external_writes() {
+    let t = tmp();
+    let c = core(&t);
+    assert_eq!(action(&c, "read", json!({"path": "a"}), "ask"), "allow");
+    fs::write(&t.policy, r#"{"tools": {"read": "ask", "junk": "maybe"}}"#).unwrap();
+    assert_eq!(eval(&c, "read", json!({"path": "a"}), "ask"), json!({"action": "ask", "reason": "Settings require approval for read"}));
+    assert_eq!(c.call("policy.get", &json!({})).unwrap(), json!({"tools": {"read": "ask"}}));
+    // setTool merges with what is on disk.
+    fs::write(&t.policy, r#"{"tools": {"read": "ask", "ls": "deny"}}"#).unwrap();
+    c.call("policy.setTool", &json!({"tool": "bash", "action": "allow"})).unwrap();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&t.policy).unwrap()).unwrap();
+    assert_eq!(saved, json!({"tools": {"bash": "allow", "ls": "deny", "read": "ask"}}));
+    assert_eq!(eval(&c, "bash", json!({"command": "ls"}), "ask"), json!({"action": "allow", "reason": "bash allowed in settings"}));
+}
+
+#[test]
+fn override_allow_floor_uses_the_reason_text_like_guard_ts() {
+    let t = tmp();
+    let c = core(&t);
+    // guard.ts tests the reason with /outside the project|sensitive/i, so a tool whose name
+    // contains "sensitive" keeps asking even with an "allow" override.
+    c.call("policy.setTool", &json!({"tool": "sensitive_tool", "action": "allow"})).unwrap();
+    c.call("policy.setTool", &json!({"tool": "mcp", "action": "allow"})).unwrap();
+    assert_eq!(action(&c, "sensitive_tool", json!({}), "ask"), "ask");
+    assert_eq!(action(&c, "mcp", json!({}), "ask"), "allow");
+    assert_eq!(action(&c, "mcp", json!({}), "plan"), "deny");
 }
 
 #[test]
