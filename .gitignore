@@ -1,7 +1,8 @@
 node_modules/
-dist/
-out/
-.vibe/
-*.tsbuildinfo
-.env
-.DS_Store
+.harness/
+*.log
+.claude/worktrees/
+target/
+apps/desktop/dist/
+apps/desktop/release/
+apps/web/dist/

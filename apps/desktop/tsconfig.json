@@ -1,10 +1,17 @@
 {
-	"extends": "../../tsconfig.base.json",
-	"compilerOptions": {
-		"noEmit": false,
-		"outDir": "dist",
-		"rootDir": "src",
-		"types": ["bun"]
-	},
-	"include": ["src"]
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*.ts"]
 }

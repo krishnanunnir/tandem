@@ -1,0 +1,14 @@
+{
+  "id": "code-review",
+  "name": "Code review",
+  "version": "1.0.0",
+  "description": "Review uncommitted changes for bugs, plus a security-review skill the agent loads when relevant.",
+  "author": "Harness",
+  "contributes": {
+    "commands": [
+      { "name": "review", "description": "Review uncommitted changes for bugs", "prompt": "Review my uncommitted changes (run `git diff` and `git diff --cached`). Look for correctness bugs, missing edge cases, and broken error handling. Report findings ranked by severity with file:line references. Do not change any files." },
+      { "name": "review-tests", "description": "Check that changes are covered by tests", "prompt": "Look at my uncommitted changes and the existing tests. List behaviour that changed but is not covered by tests, and propose concrete test cases. Do not change any files." }
+    ],
+    "skills": "skills"
+  }
+}

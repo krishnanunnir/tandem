@@ -1,0 +1,267 @@
+/**
+ * App: the multi-project layer. Owns the shared model/credential runtime,
+ * the durable store, and one Host (pi runtime) per open project. Every
+ * event leaving a Host is tagged with its project id.
+ */
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { Policy } from "./guard.ts";
+import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
+import type { HostFeatures } from "./host.ts";
+import type { WireEvent } from "./host.ts";
+import { installFeatures } from "./features/index.ts";
+import { autostartMcpControl, mcpControlFor } from "./features/mcp-control.ts";
+import { credentialKeyFromEnv, EncryptedCredentialStore } from "./credentials.ts";
+import { realpath } from "./fsutil.ts";
+import { Store } from "./store.ts";
+import type { ProjectRecord } from "./store.ts";
+
+export interface AppOptions {
+  agentDir?: string;
+  offline?: boolean;
+  /** Folders passed on the command line are trusted for project resources. */
+  trustPaths?: string[];
+  /** Register extra providers (e.g. the offline demo model); may return a default model. */
+  setupModels?: (rt: ModelRuntime) => Promise<{ provider: string; id: string } | void> | { provider: string; id: string } | void;
+  ephemeral?: boolean;
+  storeFile?: string;
+}
+
+export function projectId(dir: string): string {
+  let real = dir;
+  try {
+    real = realpath(dir);
+  } catch {
+    /* keep */
+  }
+  return crypto.createHash("sha256").update(real).digest("hex").slice(0, 12);
+}
+
+export class App {
+  readonly agentDir: string;
+  readonly store: Store;
+  readonly policy: Policy;
+  modelRuntime!: ModelRuntime;
+  /** Feature modules contribute pi extensions, tools, resources and state (see features/index.ts). */
+  features: HostFeatures = {};
+  private opts: AppOptions;
+  private hosts = new Map<string, Promise<Host>>();
+  private listeners = new Set<(ev: WireEvent) => void>();
+  private defaultModel: { provider: string; id: string } | undefined;
+
+  constructor(opts: AppOptions = {}) {
+    this.opts = opts;
+    this.agentDir = opts.agentDir ?? getAgentDir();
+    this.store = new Store(opts.storeFile ?? path.join(HARNESS_DIR, "state.json"));
+    this.policy = new Policy(path.join(path.dirname(this.store.file), "policy.json"));
+  }
+
+  static async create(opts: AppOptions = {}) {
+    const app = new App(opts);
+    installFeatures(app);
+    app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline, await app.secureCredentials());
+    app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
+    await autostartMcpControl(app);
+    return app;
+  }
+
+  /** Where credentials live: "keychain" (desktop, encrypted with an OS-keychain key) or pi's auth.json. */
+  credentialStorage: "keychain" | "auth.json" = "auth.json";
+
+  /**
+   * In the desktop app Electron passes a key protected by the OS keychain; credentials are then
+   * stored AES-256-GCM encrypted. pi's existing auth.json entries are copied in on first use.
+   */
+  private async secureCredentials() {
+    const key = credentialKeyFromEnv();
+    if (!key) return undefined;
+    const store = new EncryptedCredentialStore(path.join(path.dirname(this.store.file), "credentials.enc"), key);
+    try {
+      if (!(await store.list()).length) {
+        const legacy = JSON.parse(fs.readFileSync(path.join(this.agentDir, "auth.json"), "utf8"));
+        for (const [provider, cred] of Object.entries<any>(legacy ?? {})) {
+          if (cred && typeof cred === "object" && typeof cred.type === "string") await store.modify(provider, async () => cred);
+        }
+      }
+    } catch {
+      /* no pi credentials to import */
+    }
+    this.credentialStorage = "keychain";
+    return store;
+  }
+
+  // ------------------------------------------------------------ events
+
+  subscribe(fn: (ev: WireEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(ev: WireEvent) {
+    for (const fn of this.listeners) {
+      try {
+        fn(ev);
+      } catch {
+        /* isolate listeners */
+      }
+    }
+  }
+
+  // ---------------------------------------------------------- projects
+
+  projects(): (ProjectRecord & { open: boolean })[] {
+    return [...this.store.data.projects]
+      .filter((p) => fs.existsSync(p.path))
+      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.lastOpened - a.lastOpened)
+      .map((p) => ({ ...p, open: this.hosts.has(p.id) }));
+  }
+
+  /** Register (if new) and start a project; returns its record. */
+  async openProject(dir: string): Promise<ProjectRecord> {
+    const abs = path.resolve(dir);
+    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a folder: ${abs}`);
+    const id = projectId(abs);
+    let rec = this.store.data.projects.find((p) => p.id === id);
+    if (!rec) {
+      rec = { id, path: abs, name: path.basename(abs) || abs, lastOpened: Date.now() };
+      this.store.data.projects.push(rec);
+    }
+    rec.lastOpened = Date.now();
+    this.store.save();
+    await this.host(id);
+    this.emit({ t: "projects", projects: this.projects() });
+    return rec;
+  }
+
+  removeProject(id: string) {
+    this.store.data.projects = this.store.data.projects.filter((p) => p.id !== id);
+    this.store.save();
+    const h = this.hosts.get(id);
+    this.hosts.delete(id);
+    h?.then((x) => x.dispose()).catch(() => {});
+    this.emit({ t: "projects", projects: this.projects() });
+  }
+
+  pinProject(id: string, pinned: boolean) {
+    const rec = this.store.data.projects.find((p) => p.id === id);
+    if (rec) {
+      rec.pinned = pinned || undefined;
+      this.store.save();
+    }
+    this.emit({ t: "projects", projects: this.projects() });
+  }
+
+  /** The Host for a project, started on first use. Defaults to the most recent project. */
+  host(id?: string): Promise<Host> {
+    const rec = id ? this.store.data.projects.find((p) => p.id === id) : this.projects()[0];
+    if (!rec) return Promise.reject(new Error(id ? `unknown project ${id}` : "no project open"));
+    let h = this.hosts.get(rec.id);
+    if (!h) {
+      const trusted = (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec!.id);
+      h = Host.create({
+        cwd: rec.path,
+        id: rec.id,
+        agentDir: this.agentDir,
+        offline: this.opts.offline,
+        trustProject: trusted,
+        ephemeral: this.opts.ephemeral,
+        modelRuntime: this.modelRuntime,
+        setupModels: () => this.defaultModel,
+        store: this.store,
+        policy: this.policy,
+        features: this.features,
+      } as any).then((host) => {
+        host.subscribe((ev) => this.emit({ ...ev, p: rec!.id }));
+        return host;
+      });
+      h.catch(() => this.hosts.delete(rec!.id));
+      this.hosts.set(rec.id, h);
+    }
+    return h;
+  }
+
+  openHosts(): Promise<Host[]> {
+    return Promise.all([...this.hosts.values()]);
+  }
+
+  // ------------------------------------------------------- models/keys
+
+  async listModels() {
+    const rt = this.modelRuntime;
+    const availableModels = await rt.getAvailable();
+    const available = new Set(availableModels.map((m: any) => `${m.provider}/${m.id}`));
+    const ready = new Set(availableModels.map((m: any) => m.provider));
+    const stored = new Set((await rt.listCredentials()).map((c: any) => c.providerId));
+    const providers = rt.getProviders().map((p: any) => ({
+      id: p.id,
+      name: p.name ?? p.id,
+      stored: stored.has(p.id),
+      configured: ready.has(p.id),
+      oauth: rt.isUsingOAuth(p.id),
+      authTypes: authTypes(p),
+      custom: !!this.customProviders()[p.id],
+    }));
+    const models = rt.getModels().map((m: any) => ({
+      provider: m.provider,
+      id: m.id,
+      name: m.name ?? m.id,
+      reasoning: !!m.reasoning,
+      contextWindow: m.contextWindow,
+      cost: m.cost ? { input: m.cost.input, output: m.cost.output } : undefined,
+      available: available.has(`${m.provider}/${m.id}`),
+    }));
+    return { providers, models };
+  }
+
+  async setApiKey(provider: string, key: string) {
+    if (!this.modelRuntime.getProvider(provider)) throw new Error(`unknown provider ${provider}`);
+    await this.modelRuntime.login(provider, "api_key", {
+      prompt: async (p: any) => (p.type === "secret" ? key : p.type === "select" ? p.options?.[0]?.id ?? "" : ""),
+      notify: () => {},
+    } as any);
+    await this.modelRuntime.settleCredentialWrites();
+    await this.refreshStates();
+  }
+
+  async removeApiKey(provider: string) {
+    await this.modelRuntime.logout(provider);
+    await this.refreshStates();
+  }
+
+  customProviders(): Record<string, any> {
+    return this.store.setting<Record<string, any>>("customProviders", {});
+  }
+
+  async refreshStates() {
+    for (const h of await this.openHosts()) h.pushState();
+  }
+
+  private disposers: (() => void)[] = [];
+  onDispose(fn: () => void) {
+    this.disposers.push(fn);
+  }
+
+  async dispose() {
+    for (const fn of this.disposers) {
+      try {
+        fn();
+      } catch {
+        /* ignore */
+      }
+    }
+    await mcpControlFor(this).stop().catch(() => {});
+    this.store.flush();
+    for (const h of await this.openHosts().catch(() => [])) await h.dispose().catch(() => {});
+  }
+}
+
+function authTypes(p: any): string[] {
+  const out: string[] = [];
+  if (p?.auth?.apiKey || p?.auth?.api_key || p?.apiKey) out.push("api_key");
+  if (p?.auth?.oauth || p?.oauth) out.push("oauth");
+  return out.length ? out : ["api_key"];
+}

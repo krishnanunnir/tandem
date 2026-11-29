@@ -1,24 +1,26 @@
 {
-	"name": "harness",
-	"private": true,
-	"version": "0.1.0",
-	"type": "module",
-	"description": "Desktop coding-agent harness with pi underneath",
-	"workspaces": [
-		"packages/*",
-		"apps/*"
-	],
-	"scripts": {
-		"dev": "bun run --filter='@harness/*' build && concurrently -k \"bun run dev:server\" \"bun run dev:ui\"",
-		"dev:server": "bun run --cwd packages/bridge dev",
-		"dev:ui": "bun run --cwd apps/ui dev",
-		"build": "bun run --filter='@harness/*' build",
-		"typecheck": "tsc -b packages/protocol packages/bridge apps/ui apps/desktop",
-		"test": "bun test packages/bridge/test"
-	},
-	"devDependencies": {
-		"@types/bun": "^1.2.0",
-		"concurrently": "^9.1.0",
-		"typescript": "^5.7.0"
-	}
+  "name": "harness-workspace",
+  "private": true,
+  "version": "0.4.0",
+  "description": "Harness: a fast, local desktop workspace for the pi coding agent",
+  "license": "MIT",
+  "workspaces": [
+    "packages/sidecar",
+    "apps/desktop",
+    "apps/web"
+  ],
+  "scripts": {
+    "start": "npm -w @harness/sidecar run start --",
+    "demo": "npm -w @harness/sidecar run demo --",
+    "test": "npm -w @harness/sidecar test && npm -w @harness/desktop test && npm -w @harness/web test",
+    "build:desktop": "npm -w @harness/desktop run build",
+    "desktop": "npm -w @harness/desktop run start --",
+    "build:web": "npm -w @harness/web run build",
+    "dev:web": "npm -w @harness/web run dev",
+    "build": "npm run build:web && npm run build:core && npm run build:desktop",
+    "build:core": "cargo build -p host-core --release"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
 }

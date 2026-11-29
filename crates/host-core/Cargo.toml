@@ -1,0 +1,25 @@
+[package]
+name = "host-core"
+version = "0.1.0"
+edition = "2021"
+description = "Harness host core: permission policy, project path enforcement, sandboxed fs/exec, rule persistence and audit log"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "host-core"
+path = "src/main.rs"
+
+[lib]
+name = "host_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+regex = "1"
+ignore = "0.4"
+globset = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
