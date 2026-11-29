@@ -145,3 +145,6 @@ export async function dispatch(app: App, method: string, params: Params = {}): P
   if (params === null || typeof params !== "object" || Array.isArray(params)) throw new ApiError("bad_request", "params must be an object");
   return fn(params, app);
 }
+
+// Feature modules that contribute methods through registerMethod.
+import "./importers/index.ts";
