@@ -163,7 +163,6 @@ export class Host {
   runtime!: AgentSessionRuntime;
   /** Rust host core for this project (policy, sandboxed file/shell ops, audit), if available. */
   core?: HostCore;
-  private policyListener?: (tool: string, action: any) => void;
   modelRuntime!: ModelRuntime;
   private opts: HostOptions;
   private listeners = new Set<(ev: WireEvent) => void>();
@@ -270,19 +269,11 @@ export class Host {
       this.core = await HostCore.start(bin, {
         root: this.cwd,
         rulesFile: path.join(HARNESS_DIR, "permissions.json"),
-        policyFile: path.join(HARNESS_DIR, "core-policy.json"),
+        // Same global `{ "tools": {...} }` file as Policy; the core reloads it when it changes.
+        policyFile: this.opts.policy?.file ?? path.join(HARNESS_DIR, "policy.json"),
         auditDir: path.join(HARNESS_DIR, "audit"),
         scrubEnv: this.opts.scrubEnv ?? true,
       });
-      // Keep the core's override table equal to the global policy.
-      const policy = this.opts.policy;
-      if (policy) {
-        const current = (await this.core.request("policy.get")).tools ?? {};
-        for (const t of Object.keys(current)) if (!(t in policy.tools)) await this.core.request("policy.setTool", { tool: t, action: null });
-        for (const [t, a] of Object.entries(policy.tools)) await this.core.request("policy.setTool", { tool: t, action: a });
-        this.policyListener = (tool, action) => this.core?.request("policy.setTool", { tool, action }).catch(() => {});
-        policy.listeners.add(this.policyListener);
-      }
       this.guard.core = this.core as any;
     } catch (err: any) {
       console.error(`harness: host core unavailable, using in-process policy and tools (${err?.message ?? err})`);
@@ -682,7 +673,6 @@ export class Host {
   async dispose() {
     this.guard.cancelAll();
     this.unsubscribe?.();
-    if (this.policyListener) this.opts.policy?.listeners.delete(this.policyListener);
     await this.runtime.dispose();
     await this.core?.dispose().catch(() => {});
   }
