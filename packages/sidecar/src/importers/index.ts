@@ -81,7 +81,7 @@ function stampOf(...files: string[]): string {
 
 function candidates(home?: string): Candidate[] {
   const env = home ? undefined : process.env;
-  const h = home ?? os.homedir();
+  const h = home ?? (process.env.HOME || os.homedir()); // os.homedir() ignores HOME on Windows
   const out: Candidate[] = [];
   for (const f of findClaudeSessions(claudeProjectsDir(h, env))) out.push({ source: "claude-code", path: f, stamp: stampOf(f), parse: () => parseClaudeSession(f) });
   for (const f of findCodexSessions(codexHome(h, env))) out.push({ source: "codex", path: f, stamp: stampOf(f), parse: () => parseCodexSession(f) });
