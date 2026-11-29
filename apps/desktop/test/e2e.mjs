@@ -44,6 +44,13 @@ fs.writeFileSync(path.join(proj, "README.md"), "# my project\n\nTODO: write docs
 // the sidecar reports ready); retry the launch with a fresh profile.
 let app;
 let t0;
+const logs = [];
+// Neither a stuck launch nor page.evaluate (no timeout of its own) may hang CI.
+const watchdog = setTimeout(() => {
+  console.error("[e2e] watchdog: no result after 150s\n" + logs.join(""));
+  try { app?.process().kill("SIGKILL"); } catch {}
+  process.exit(1);
+}, 150_000);
 for (let attempt = 1; ; attempt++) {
   t0 = performance.now();
   try {
@@ -59,21 +66,24 @@ for (let attempt = 1; ; attempt++) {
         HARNESS_DEMO: "1",
         PI_OFFLINE: "1",
       },
-      timeout: 25_000,
+      timeout: 10_000,
     });
     break;
   } catch (err) {
-    if (attempt >= 3 || err?.name !== "TimeoutError") throw err;
+    if (attempt >= 5 || err?.name !== "TimeoutError") throw err;
     console.error(`launch attempt ${attempt} timed out; retrying`);
   }
 }
-const logs = [];
 app.process().stderr?.on("data", (d) => logs.push(String(d)));
+app.process().stdout?.on("data", (d) => logs.push(String(d)));
+const step = (s) => console.error(`[e2e] ${s} (+${Math.round(performance.now() - t0)}ms)`);
+step("launched");
 
 try {
   const win = await app.firstWindow();
   await win.waitForLoadState("domcontentloaded");
   const tWindow = performance.now() - t0;
+  step("window loaded");
   assert.ok(win.url().startsWith("app://harness/"), win.url());
 
   // Bridge shape (docs/protocol.md)
@@ -100,6 +110,7 @@ try {
   assert.equal(projects.length, 1);
   assert.equal(projects[0].name, "my-project");
   const tProject = performance.now() - t0;
+  step("project opened");
 
   const lat = await win.evaluate(async () => {
     const t = performance.now();
@@ -120,6 +131,7 @@ try {
   const bad = await win.evaluate(() => window.harness.call("projects.open", [1]).catch((e) => e.code));
   assert.equal(bad, "bad_request");
 
+  step("rpc ok");
   // Event stream: a demo prompt streams through onEvents
   const streamed = await win.evaluate(async (pid) => {
     const seen = [];
@@ -141,6 +153,7 @@ try {
   for (const k of ["busy", "delta", "a_end", "idle"]) assert.ok(streamed.kinds.includes(k), `missing ${k}`);
   assert.match(streamed.text, /offline demo model/);
 
+  step("stream ok");
   // Security posture
   const sec = await win.evaluate(async () => {
     const r = await fetch("/index.html");
@@ -171,6 +184,7 @@ try {
   });
   assert.deepEqual(prefs, { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, visible: true });
 
+  step("security ok");
   // Menu → renderer
   const menuAction = win.evaluate(() => new Promise((resolve) => window.harness.onMenu(resolve)));
   await app.evaluate(({ Menu }) => {
@@ -200,5 +214,9 @@ try {
   console.error(logs.join(""));
   throw err;
 } finally {
-  await app.close();
+  step("closing");
+  await Promise.race([app.close(), new Promise((r) => setTimeout(r, 10_000))]);
+  clearTimeout(watchdog);
+  step("closed");
 }
+process.exit(0);
