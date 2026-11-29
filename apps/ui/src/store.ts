@@ -2,7 +2,7 @@ import type { AgentEvent, AgentMessage, HarnessState } from "@harness/protocol";
 
 export type UiEntry =
 	| { kind: "user"; id: string; text: string; timestamp: number }
-	| { kind: "assistant"; id: string; thinking: string; text: string; streaming: boolean; model?: string; timestamp: number }
+	| { kind: "assistant"; id: string; thinking: string; text: string; streaming: boolean; model?: string; errorMessage?: string; timestamp: number }
 	| {
 			kind: "tool";
 			id: string;
@@ -167,6 +167,7 @@ export class ChatStore {
 				entry.thinking = thinking;
 				entry.text = text;
 				entry.model = message.model;
+				entry.errorMessage = message.stopReason === "error" || message.stopReason === "aborted" ? message.errorMessage ?? message.stopReason : undefined;
 				entry.streaming = event.type !== "message_end";
 				if (event.type === "message_end") {
 					for (const part of message.content) {

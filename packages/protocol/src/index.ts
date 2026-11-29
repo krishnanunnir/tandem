@@ -22,6 +22,22 @@ export interface HarnessModelInfo {
 	reasoning: boolean;
 }
 
+export interface RpcSlashCommandInfo {
+	name: string;
+	description?: string;
+	source: string;
+}
+
+export interface HarnessStats {
+	userMessages: number;
+	assistantMessages: number;
+	toolCalls: number;
+	totalMessages: number;
+	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+	cost: number;
+	contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null };
+}
+
 export interface HarnessSessionStats {
 	totalTokens: number;
 	totalCost: number;

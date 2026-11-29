@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { HarnessState } from "@harness/protocol";
+import type { HarnessState, RpcSlashCommandInfo } from "@harness/protocol";
 import type { UiEntry } from "../store";
 import { UserMessage } from "./UserMessage";
 import { AssistantMessage } from "./AssistantMessage";
@@ -10,13 +10,14 @@ interface ChatProps {
 	entries: UiEntry[];
 	busy: boolean;
 	state: HarnessState | null;
+	commands: RpcSlashCommandInfo[];
 	actions: {
 		prompt: (message: string, mode: "prompt" | "steer" | "followUp") => Promise<void>;
 		abort: () => Promise<void>;
 	};
 }
 
-export function Chat({ entries, busy, state, actions }: ChatProps) {
+export function Chat({ entries, busy, state, commands, actions }: ChatProps) {
 	const scrollRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
@@ -50,7 +51,7 @@ export function Chat({ entries, busy, state, actions }: ChatProps) {
 					return <ToolCard key={entry.id} entry={entry} />;
 				})}
 			</div>
-			<Composer busy={busy} actions={actions} />
+			<Composer busy={busy} commands={commands} actions={actions} />
 		</>
 	);
 }

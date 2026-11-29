@@ -20,8 +20,8 @@ export function AssistantMessage({ entry }: { entry: Extract<UiEntry, { kind: "a
 					<ReactMarkdown remarkPlugins={[remarkGfm]}>{entry.text}</ReactMarkdown>
 				</div>
 			)}
-			{entry.streaming && !entry.text && !entry.thinking && <span className="cursor">▍</span>}
-			{entry.streaming && entry.text && <span className="cursor">▍</span>}
+			{entry.errorMessage && <div className="error-banner">⚠ {entry.errorMessage}</div>}
+			{entry.streaming && <span className="cursor">▍</span>}
 		</div>
 	);
 }
