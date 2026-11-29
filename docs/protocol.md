@@ -15,7 +15,7 @@ window.harness = {
   call(method: string, params?: object): Promise<any>,   // rejects with Error(message) & .code
   onEvents(cb: (events: WireEvent[]) => void): () => void,
   onMenu(cb: (action: string) => void): () => void,       // native menu / shortcuts
-  desktop: { pickFolder(): Promise<string|null>, openExternal(url), notify(title, body), setBadge(n), platform }
+  desktop: { pickFolder(): Promise<string|null>, openExternal(url), notify(title, body), setBadge(n), installUpdate(), checkUpdate(), platform }
 }
 ```
 
@@ -121,6 +121,9 @@ session (listed under the parent) and streams `subagent` events.
 | `plugins.asset` | `{id, kind: "theme"|"panel", name}` | `{content}` (CSS or HTML of an enabled plugin) |
 | `import.scan` | `{projectId?}` | `[{source:"claude-code"|"codex"|"opencode", path, cwd, title, modified, messages, imported, importedAs?, matchesProject}]` (project matches first) |
 | `import.run` | `{items:[{source, path}], projectId?, force?}` | `{imported:[{path, title, skipped?}], failed?}` (only sources a scan finds) |
+| `services.list` / `services.logs` | – / `{key}` | plugin services `[{key, pluginId, id, status, pid, restarts}]` / `{lines}` |
+| `bus.publish` | `{topic, data, from?}` | `{ok}` (≤ 64 KB JSON; topics `[\w.:-]{1,100}`) |
+| `mcpControl.status` / `.enable` / `.disable` | – | `{enabled, url, configFile}` |
 | `lan.status` / `lan.enable` / `lan.disable` / `lan.newCode` / `lan.revoke` | – / `{port?}` / – / – / `{id}` | `{enabled, urls, code, expiresAt, devices}` |
 
 ## Events
@@ -148,6 +151,9 @@ Every event is `{t: string, p?: projectId, ...}`.
 | `lan` | `status` | LAN Web UI status changed |
 | `sidecar` | `state: "starting"\|"ready"\|"restarting"\|"stopped"\|"failed", restarts, pid?, startupMs?, exitCode?, signal?, retryInMs?, error?` | desktop only: sidecar process status (after `ready` following a restart, re-fetch state) |
 | `plugins` | – | installed plugins changed |
+| `services` | `services` | plugin service status changed |
+| `bus` | `topic, data, from` | message-bus message (from the UI, a plugin frame or a service) |
+| `update` | `state, version?, percent?, message?` | desktop auto-update progress (Electron only) |
 
 `State` = `{projectId, cwd, project, branch, sessionId, sessionFile, name, model, thinking,
 thinkingLevels, busy, compacting, queue, context, stats, mode, rules, trust, tools,

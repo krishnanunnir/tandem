@@ -12,7 +12,7 @@
   "scripts": {
     "start": "npm -w @harness/sidecar run start --",
     "demo": "npm -w @harness/sidecar run demo --",
-    "test": "npm -w @harness/sidecar test && npm -w @harness/desktop test",
+    "test": "npm -w @harness/sidecar test && npm -w @harness/desktop test && npm -w @harness/web test",
     "build:desktop": "npm -w @harness/desktop run build",
     "desktop": "npm -w @harness/desktop run start --",
     "build:web": "npm -w @harness/web run build",

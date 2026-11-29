@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../icons";
 import { app, toast } from "../store";
 import { call } from "../transport";
@@ -6,6 +6,34 @@ import { copyText, fmtAgo } from "../util";
 import { Switch } from "../components/common";
 import { useCall } from "./useCall";
 import { Unavailable } from "./Settings";
+import { qrSvg } from "../qr";
+
+/** `<lan url>?pair=<code>`: scanning it on a phone opens the LAN UI and pairs in one step. */
+function pairUrl(base: string, code: string): string {
+  try {
+    const u = new URL(base);
+    u.searchParams.set("pair", code);
+    return u.toString();
+  } catch {
+    return `${base}${base.includes("?") ? "&" : "?"}pair=${encodeURIComponent(code)}`;
+  }
+}
+
+function PairQr({ url }: { url: string }) {
+  const svg = useMemo(
+    () => qrSvg(url, { ecc: "M", margin: 4, dark: "#141413", light: "#fff" }).replace("<svg ", '<svg width="100%" height="100%" '),
+    [url],
+  );
+  return (
+    <div
+      role="img"
+      aria-label={`QR code for ${url}`}
+      title={url}
+      style={{ width: 168, height: 168, flex: "none", background: "#fff", borderRadius: 12, overflow: "hidden", lineHeight: 0 }}
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
+}
 
 interface LanStatus {
   enabled: boolean;
@@ -108,6 +136,12 @@ export function RemotePane() {
           <div className="pair-code-box">
             {s.code && left > 0 ? (
               <>
+                {s.urls[0] && (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
+                    <PairQr url={pairUrl(s.urls[0], s.code)} />
+                    <div className="muted small" style={{ flex: "none" }}>Scan with a phone camera to pair</div>
+                  </div>
+                )}
                 <div className="pair-code" aria-label={`Pairing code ${s.code}`}>
                   {s.code.slice(0, 3)}
                   <span className="gap" />

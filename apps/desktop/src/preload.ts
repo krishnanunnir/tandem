@@ -27,6 +27,8 @@ const bridge = {
   openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke("harness:openExternal", String(url)),
   notify: (title: string, body?: string): Promise<boolean> => ipcRenderer.invoke("harness:notify", String(title), String(body ?? "")),
   setBadge: (n: number): Promise<void> => ipcRenderer.invoke("harness:setBadge", Number(n)),
+  installUpdate: (): Promise<void> => ipcRenderer.invoke("harness:installUpdate"),
+  checkUpdate: (): Promise<boolean> => ipcRenderer.invoke("harness:checkUpdate"),
   platform: process.platform,
 };
 
@@ -49,6 +51,8 @@ contextBridge.executeInMainWorld({
         openExternal: (url: string) => b.openExternal(url),
         notify: (title: string, body?: string) => b.notify(title, body),
         setBadge: (n: number) => b.setBadge(n),
+        installUpdate: () => b.installUpdate(),
+        checkUpdate: () => b.checkUpdate(),
         platform: b.platform,
       }),
     };

@@ -108,10 +108,11 @@ const configs = [
   {
     ...common,
     entryPoints: [path.join(root, "src", "main.ts")],
+    // electron-updater stays a runtime dependency (packaged in node_modules).
     outfile: path.join(dist, "main.js"),
     format: "cjs",
     target: "node22",
-    external: ["electron"],
+    external: ["electron", "electron-updater"],
     minify: !watch,
     sourcemap: watch ? "inline" : false,
   },

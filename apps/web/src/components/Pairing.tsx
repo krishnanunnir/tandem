@@ -1,10 +1,29 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { pair } from "../transport";
 
+/** The 6-digit `?pair=` code carried by the QR code in Settings → Remote access, if any. */
+function readPairParam(): string {
+  const code = (new URLSearchParams(location.search).get("pair") || "").replace(/\D/g, "");
+  return code.length === 6 ? code : "";
+}
+
+/** Drops `?pair=` from the address bar so a reload or bookmark doesn't reuse a one-time code. */
+function stripPairParam() {
+  try {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("pair")) return;
+    url.searchParams.delete("pair");
+    history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+  } catch {
+    /* ignore */
+  }
+}
+
 /** LAN browsers get no token: exchange the 6-digit code shown in Settings → Remote access. */
 export function Pairing({ onPaired }: { onPaired: () => void }) {
-  const [digits, setDigits] = useState(["", "", "", "", "", ""]);
+  const [initial] = useState(readPairParam);
+  const [digits, setDigits] = useState(() => (initial ? initial.split("") : ["", "", "", "", "", ""]));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
@@ -24,6 +43,15 @@ export function Pairing({ onPaired }: { onPaired: () => void }) {
     }
     setBusy(false);
   };
+
+  // Scanned the QR code: the code arrived in the URL, so pair right away.
+  const autoSubmitted = useRef(false);
+  useEffect(() => {
+    if (autoSubmitted.current) return;
+    autoSubmitted.current = true;
+    stripPairParam();
+    if (initial) submit(initial);
+  }, []);
 
   const set = (i: number, v: string) => {
     const clean = v.replace(/\D/g, "");

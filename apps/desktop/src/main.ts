@@ -27,6 +27,7 @@ import {
   shell,
 } from "electron";
 import type { IpcMainInvokeEvent, MenuItemConstructorOptions, Rectangle } from "electron";
+import { checkNow, installUpdate, startUpdater } from "./updater";
 import { SidecarClient, SidecarError } from "./sidecar-client";
 import type { SidecarStatus, WireEvent } from "./sidecar-client";
 import { contentSecurityPolicy, renderIndex, resolveStatic } from "./static-files";
@@ -424,6 +425,11 @@ function registerIpc() {
     return true;
   });
 
+  ipcMain.handle("harness:installUpdate", (e) => {
+    if (trusted(e)) installUpdate();
+  });
+  ipcMain.handle("harness:checkUpdate", (e) => (trusted(e) ? checkNow() : false));
+
   ipcMain.handle("harness:setBadge", (e, n: unknown) => {
     if (!trusted(e)) return;
     const count = typeof n === "number" && Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.floor(n))) : 0;
@@ -517,6 +523,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     buildMenu();
     startSidecar(); // in parallel with the window loading
+    startUpdater((s) => broadcast("harness:events", [{ t: "update", ...s }]));
     createWindow();
     openFolders([...pendingFolders.splice(0), ...folderArgs(argv)]);
     app.on("activate", () => windows.size === 0 && createWindow());
