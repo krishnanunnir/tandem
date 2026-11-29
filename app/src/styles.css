@@ -1,0 +1,158 @@
+:root {
+  --harness-bg: #1a1a1a;
+  --harness-sidebar-bg: #121212;
+  --harness-border: #2c2c2c;
+  --harness-text: #e8e8e8;
+  --harness-dim: #9a9a9a;
+  --harness-accent: #d97757;
+  --harness-accent-hover: #e8896b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--harness-bg);
+  color: var(--harness-text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#app {
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.harness-sidebar {
+  width: 260px;
+  min-width: 260px;
+  background: var(--harness-sidebar-bg);
+  border-right: 1px solid var(--harness-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+}
+
+.harness-brand {
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  padding: 4px 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.harness-logo {
+  color: var(--harness-accent);
+  font-size: 18px;
+}
+
+.harness-button {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--harness-border);
+  background: #1e1e1e;
+  color: var(--harness-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.harness-button:hover {
+  background: #262626;
+}
+
+.harness-button.primary {
+  background: var(--harness-accent);
+  border-color: var(--harness-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.harness-button.primary:hover {
+  background: var(--harness-accent-hover);
+}
+
+.harness-button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--harness-dim);
+}
+
+.harness-button.ghost:hover {
+  background: #1e1e1e;
+  color: var(--harness-text);
+}
+
+.harness-sessions {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.harness-session-item {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--harness-dim);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.harness-session-item:hover {
+  background: #1e1e1e;
+  color: var(--harness-text);
+}
+
+.harness-session-item.active {
+  background: #262626;
+  color: var(--harness-text);
+}
+
+.harness-sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: 1px solid var(--harness-border);
+  padding-top: 8px;
+}
+
+.harness-workspace {
+  font-size: 12px;
+  color: var(--harness-dim);
+  padding: 6px 6px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.harness-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+pi-chat-panel {
+  flex: 1;
+  min-height: 0;
+}
