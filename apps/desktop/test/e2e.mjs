@@ -57,7 +57,8 @@ for (let attempt = 1; ; attempt++) {
     app = await playwright._electron.launch({
       executablePath: require("electron"),
       // Chromium refuses to run as root with its sandbox on (containers/CI).
-      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), appDir, proj],
+      // macOS CI has no unlocked login keychain: a real keychain call would wait on a prompt.
+      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []), appDir, proj],
       env: {
         ...process.env,
         HOME: home,
@@ -186,7 +187,10 @@ try {
 
   step("security ok");
   // Menu → renderer
-  const menuAction = win.evaluate(() => new Promise((resolve) => window.harness.onMenu(resolve)));
+  // Register the listener first (awaited), then click, then wait for the action.
+  await win.evaluate(() => {
+    window.__menu = new Promise((resolve) => window.harness.onMenu(resolve));
+  });
   await app.evaluate(({ Menu }) => {
     const find = (items) => {
       for (const i of items) {
@@ -197,7 +201,8 @@ try {
     };
     find(Menu.getApplicationMenu().items).click();
   });
-  assert.equal(await menuAction, "palette");
+  assert.equal(await win.evaluate(() => Promise.race([window.__menu, new Promise((r) => setTimeout(() => r("(no menu action within 10s)"), 10_000))])), "palette");
+  step("menu ok");
 
   const shot = process.env.E2E_SCREENSHOT || path.join(tmp, "window.png");
   await win.screenshot({ path: shot });

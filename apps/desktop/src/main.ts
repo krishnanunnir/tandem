@@ -336,7 +336,15 @@ function callSidecar(method: string, params: Record<string, unknown> = {}): Prom
 function startSidecar() {
   sidecarStarted = (async () => {
     const { command, args, env } = sidecarCommand();
-    const key = await credentialKey();
+    // The keychain can block (e.g. a locked macOS keychain waiting on a prompt). Never let
+    // it stall startup: after a few seconds start without the key (credentials then use pi's
+    // own 0600 auth.json, as the pi CLI does) and say so.
+    const key = await Promise.race([
+      credentialKey(),
+      new Promise<undefined>((r) =>
+        setTimeout(() => (console.error("[harness] OS keychain did not answer within 8s; starting without the credential key"), r(undefined)), 8_000).unref(),
+      ),
+    ]);
     if (key) env.HARNESS_CRED_KEY = key;
     const c = (sidecar = new SidecarClient({ command, args, env, cwd: app.getPath("home") }));
     wireSidecar(c);

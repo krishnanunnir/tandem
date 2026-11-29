@@ -43,6 +43,9 @@ function paths(h: Host, list: unknown): string[] {
   return list.map((p) => path.relative(h.guard.root, inside(h, p)) || ".");
 }
 
+/** A project-relative path for the UI: always "/"-separated, whatever the OS. */
+const rel = (from: string, to: string) => path.relative(from, to).split(path.sep).join("/");
+
 export async function gitStatus(cwd: string) {
   const isRepo = (await run(cwd, "git", ["rev-parse", "--is-inside-work-tree"])).out.trim() === "true";
   if (!isRepo) return { repo: false, branch: "", ahead: 0, behind: 0, files: [] };
@@ -164,7 +167,7 @@ export function registerWorkspace() {
     const dir = p.dir ? inside(h, p.dir) : h.guard.root;
     const entries = fs.readdirSync(dir, { withFileTypes: true })
       .filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
-      .map((e) => ({ name: e.name, path: path.relative(h.guard.root, path.join(dir, e.name)), dir: e.isDirectory() }))
+      .map((e) => ({ name: e.name, path: rel(h.guard.root, path.join(dir, e.name)), dir: e.isDirectory() }))
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     return entries.slice(0, 2000);
   });
@@ -193,7 +196,7 @@ export function registerWorkspace() {
     const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
     const file = path.join(dir, `${stamp}-${slug}.md`);
     fs.writeFileSync(file, markdown.endsWith("\n") ? markdown : markdown + "\n");
-    return { path: path.relative(h.cwd, file) };
+    return { path: rel(h.cwd, file) };
   });
   registerMethod("plan.list", async (p, app) => {
     const h = await host(p, app);
@@ -204,7 +207,7 @@ export function registerWorkspace() {
       .map((f) => {
         const full = path.join(dir, f);
         const text = fs.readFileSync(full, "utf8");
-        return { path: path.relative(h.cwd, full), title: /^#+\s*(.+)$/m.exec(text)?.[1] ?? f.replace(/\.md$/, ""), modified: fs.statSync(full).mtimeMs, markdown: text };
+        return { path: rel(h.cwd, full), title: /^#+\s*(.+)$/m.exec(text)?.[1] ?? f.replace(/\.md$/, ""), modified: fs.statSync(full).mtimeMs, markdown: text };
       })
       .sort((a, b) => b.modified - a.modified);
   });
