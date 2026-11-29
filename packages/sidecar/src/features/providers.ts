@@ -126,6 +126,37 @@ export function registerProviders() {
     return app.listModels();
   });
 
+  /** Per-model settings (temperature, output limit, context window) as pi modelOverrides. */
+  registerMethod("models.getOverride", (p, app) => {
+    const data = readModelsJson(app);
+    return data.providers?.[String(p.provider)]?.modelOverrides?.[String(p.id)] ?? {};
+  });
+  registerMethod("models.setOverride", async (p, app) => {
+    const provider = String(p.provider ?? "");
+    const id = String(p.id ?? "");
+    if (!app.modelRuntime.getModel(provider, id)) throw new ApiError("not_found", `unknown model ${provider}/${id}`);
+    const o: Record<string, unknown> = {};
+    const num = (v: unknown, lo: number, hi: number) => (v === null || v === undefined || v === "" ? undefined : Math.min(Math.max(Number(v), lo), hi));
+    const maxTokens = num(p.maxTokens, 1, 2_000_000);
+    const contextWindow = num(p.contextWindow, 1024, 10_000_000);
+    const temperature = num(p.temperature, 0, 2);
+    if (maxTokens !== undefined && !Number.isNaN(maxTokens)) o.maxTokens = Math.round(maxTokens);
+    if (contextWindow !== undefined && !Number.isNaN(contextWindow)) o.contextWindow = Math.round(contextWindow);
+    if (temperature !== undefined && !Number.isNaN(temperature)) o.samplingParams = { temperature };
+    const data = readModelsJson(app);
+    data.providers ??= {};
+    data.providers[provider] ??= {};
+    data.providers[provider].modelOverrides ??= {};
+    if (Object.keys(o).length) data.providers[provider].modelOverrides[id] = o;
+    else delete data.providers[provider].modelOverrides[id];
+    if (!Object.keys(data.providers[provider].modelOverrides).length) delete data.providers[provider].modelOverrides;
+    if (!Object.keys(data.providers[provider]).length) delete data.providers[provider];
+    writeModelsJson(app, data);
+    await app.modelRuntime.refresh?.({} as any).catch(() => {});
+    await app.refreshStates();
+    return o;
+  });
+
   registerMethod("providers.oauthStart", async (p, app) => {
     const provider = String(p.provider ?? "");
     if (!app.modelRuntime.getProvider(provider)) throw new ApiError("not_found", `unknown provider ${provider}`);

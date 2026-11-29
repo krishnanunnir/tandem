@@ -48,6 +48,7 @@ opened project). Every event emitted by a project carries `p: projectId`.
 | `providers.discover` | `{baseUrl}` | `{models:[{id}]}` (OpenAI-compatible `/models`, e.g. Ollama, LM Studio) |
 | `providers.oauthStart` | `{provider}` | `{flowId}`; progress arrives as `oauth` events |
 | `providers.oauthRespond` / `providers.oauthCancel` | `{flowId, value}` / `{flowId}` | `{ok}` |
+| `models.getOverride` / `models.setOverride` | `{provider, id}` / `{provider, id, temperature?, maxTokens?, contextWindow?}` | override object (pi `modelOverrides` in models.json) |
 
 ### Conversation (project-scoped)
 | method | params | result |
@@ -61,7 +62,7 @@ opened project). Every event emitted by a project carries `p: projectId`.
 | `model.set` / `thinking.set` | `{provider, id}` / `{level}` | `State` |
 | `compact` | `{instructions?}` | `State` |
 | `goal.set` | `{objective, criteria: string[], maxRounds?}` | `State` (starts the goal run) |
-| `goal.stop` | – | `State` |
+| `goal.stop` / `goal.clear` | – | `State` |
 | `plan.save` / `plan.list` | `{markdown, title?}` / – | `{path}` / `[{path,title,modified}]` (`.pi/plan/*.md`) |
 
 ### Sessions (project-scoped)
@@ -103,10 +104,12 @@ session (listed under the parent) and streams `subagent` events.
 | method | params | result |
 |---|---|---|
 | `mcp.list` | `{projectId?}` | `[{name, scope:"user"|"project", command?, args?, url?, status, tools, error?}]` |
-| `mcp.add` / `mcp.remove` | `{name, scope, command?, args?, url?, env?}` / `{name, scope}` | `mcp.list` result |
+| `mcp.add` / `mcp.remove` | `{name, scope, command?, args?, url?, env?, headers?, description?}` / `{name, scope}` | `mcp.list` result |
+| `mcp.setEnabled` | `{name, scope, enabled}` | `mcp.list` result |
 | `plugins.list` | – | `[{id, name, version, description, enabled, contributes, source}]` |
 | `plugins.marketplace` | – | `[{id, name, description, source, installed}]` |
-| `plugins.install` / `plugins.uninstall` / `plugins.setEnabled` | `{source}` / `{id}` / `{id, enabled}` | `plugins.list` result |
+| `plugins.install` / `plugins.uninstall` / `plugins.setEnabled` | `{source}` (folder, `.piplug`, git URL, `bundled:<id>`) / `{id}` / `{id, enabled}` | `plugins.list` result |
+| `plugins.asset` | `{id, kind: "theme"|"panel", name}` | `{content}` (CSS or HTML of an enabled plugin) |
 | `import.scan` | – | `[{source:"claude-code"|"codex"|"opencode", path, cwd, title, modified, messages}]` |
 | `import.run` | `{items:[{source, path}], projectId?}` | `{imported:[{path, title}]}` |
 | `lan.status` / `lan.enable` / `lan.disable` / `lan.newCode` / `lan.revoke` | – / `{port?}` / – / – / `{id}` | `{enabled, urls, code, expiresAt, devices}` |
@@ -134,6 +137,7 @@ Every event is `{t: string, p?: projectId, ...}`.
 | `worker` | `runId, id, title, status, sessionFile?, summary?` | orchestrator worker progress |
 | `oauth` | `flowId, kind: "url"|"prompt"|"progress"|"done"|"error", url?, message?, promptType?` | provider sign-in flow |
 | `lan` | `status` | LAN Web UI status changed |
+| `plugins` | – | installed plugins changed |
 
 `State` = `{projectId, cwd, project, branch, sessionId, sessionFile, name, model, thinking,
 thinkingLevels, busy, compacting, queue, context, stats, mode, rules, trust, tools,
