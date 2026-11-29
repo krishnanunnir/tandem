@@ -19,6 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { realpath, writeFileAtomic } from "./fsutil.ts";
 
 export type Mode = "ask" | "acceptEdits" | "plan" | "bypass";
 export const MODES: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
@@ -96,7 +97,7 @@ export function realResolve(cwd: string, p: string): string {
     probe = parent;
   }
   try {
-    abs = path.join(fs.realpathSync(probe), ...rest);
+    abs = path.join(realpath(probe), ...rest);
   } catch {
     /* keep lexical path */
   }
@@ -152,10 +153,7 @@ export class Policy {
   set(tool: string, action: ToolAction | null) {
     if (action) this.tools[tool] = action;
     else delete this.tools[tool];
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + "." + process.pid + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify({ tools: this.tools }, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeFileAtomic(this.file, JSON.stringify({ tools: this.tools }, null, 2));
     for (const fn of this.listeners) fn(tool, action);
   }
 }
@@ -209,10 +207,7 @@ export class Guard {
       /* new file */
     }
     all[this.root] = [...this.projectRules].sort();
-    fs.mkdirSync(path.dirname(this.rulesFile), { recursive: true });
-    const tmp = this.rulesFile + "." + process.pid + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.rulesFile);
+    writeFileAtomic(this.rulesFile, JSON.stringify(all, null, 2));
   }
 
   setMode(mode: Mode) {

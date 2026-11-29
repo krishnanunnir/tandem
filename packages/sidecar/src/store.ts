@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./fsutil.ts";
 
 export interface ProjectRecord {
   id: string;
@@ -60,10 +61,7 @@ export class Store {
   flush() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
   }
 
   sessionFlags(file: string): SessionFlags {

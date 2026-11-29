@@ -16,7 +16,8 @@ const bin = findHostCoreBinary();
 const skip = bin ? false : "host-core binary not found: run `npm run build:core` (or set HARNESS_HOST_CORE)";
 if (!bin) console.log(`# ${skip}`);
 
-const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "harness-core-")));
+// Native realpath: also expands Windows 8.3 short names, like the Rust core.
+const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "harness-core-")));
 const root = path.join(base, "proj");
 const rulesFile = path.join(base, "rules.json");
 const policyFile = path.join(base, "policy.json");
@@ -162,7 +163,8 @@ test("exec streams output and aborts", { skip }, async () => {
   const p = core.exec("echo ready; sleep 20", { signal: ac.signal, onData: (d) => { seen += d; if (seen.includes("ready")) ac.abort(); } });
   const res = await p;
   assert.equal(res.killed, true);
-  assert.equal(res.exitCode, null);
+  // Unix: killed by a signal (no exit code). Windows: taskkill makes the process exit with 1.
+  if (process.platform !== "win32") assert.equal(res.exitCode, null);
   assert.ok(Date.now() - started < 5000);
 
   const t = await core.exec("sleep 10", { timeoutMs: 200 });
@@ -204,9 +206,11 @@ test("pi tools run through the core", { skip }, async () => {
   assert.match(await run("find", { pattern: "*.ts" }), /src\/hello\.ts/);
   const out = await run("bash", { command: "cat src/hello.ts && pwd" });
   assert.match(out, /a = 2/);
-  assert.ok(out.includes(root));
+  // Git Bash on Windows prints /c/Users/… for C:\Users\…
+  const posixRoot = process.platform === "win32" ? "/" + root[0].toLowerCase() + root.slice(2).replaceAll("\\", "/") : root;
+  assert.ok(out.includes(posixRoot), `${out} should include ${posixRoot}`);
   assert.match(await run("bash", { command: "exit 3" }), /Command exited with code 3/);
-  assert.match(await run("bash", { command: "kill -TERM $$" }), /Command exited with code 143/);
+  if (process.platform !== "win32") assert.match(await run("bash", { command: "kill -TERM $$" }), /Command exited with code 143/);
   await assert.rejects(run("bash", { command: "sleep 5", timeout: 0.2 }), /timed out/);
   const ac = new AbortController();
   setTimeout(() => ac.abort(), 150);

@@ -35,6 +35,8 @@ function waitFor(pred: (e: any) => boolean, ms = 10_000) {
 before(async () => {
   fs.mkdirSync(proj, { recursive: true });
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: proj });
+  // Keep LF on Windows checkouts so file contents compare exactly.
+  execFileSync("git", ["config", "core.autocrlf", "false"], { cwd: proj });
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: proj });
   fs.writeFileSync(path.join(proj, "a.txt"), "one\n");
   app = await App.create({ offline: true, ephemeral: true, storeFile: path.join(base, "state.json"), setupModels: (rt: any) => {

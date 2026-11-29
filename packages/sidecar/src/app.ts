@@ -16,6 +16,7 @@ import type { WireEvent } from "./host.ts";
 import { installFeatures } from "./features/index.ts";
 import { autostartMcpControl, mcpControlFor } from "./features/mcp-control.ts";
 import { credentialKeyFromEnv, EncryptedCredentialStore } from "./credentials.ts";
+import { realpath } from "./fsutil.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
 
@@ -33,7 +34,7 @@ export interface AppOptions {
 export function projectId(dir: string): string {
   let real = dir;
   try {
-    real = fs.realpathSync(dir);
+    real = realpath(dir);
   } catch {
     /* keep */
   }

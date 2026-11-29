@@ -81,7 +81,7 @@ pub fn real_resolve(cwd: &Path, p: &str) -> PathBuf {
         rest.push(name.to_os_string());
         probe = parent.to_path_buf();
     }
-    match fs::canonicalize(&probe) {
+    match canonical(&probe) {
         Ok(real) => join_rest(real, &rest),
         Err(_) => abs,
     }
@@ -99,7 +99,7 @@ pub fn resolve_strict(cwd: &Path, p: &str) -> io::Result<PathBuf> {
                 if md.file_type().is_symlink() {
                     let target = fs::read_link(&probe)?;
                     let parent = probe.parent().unwrap_or(Path::new("/"));
-                    let base = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+                    let base = canonical(parent).unwrap_or_else(|_| parent.to_path_buf());
                     relinked = Some(join_rest(normalize(&base.join(target)), &rest));
                     break;
                 }
@@ -113,7 +113,7 @@ pub fn resolve_strict(cwd: &Path, p: &str) -> io::Result<PathBuf> {
             abs = next;
             continue;
         }
-        return Ok(match fs::canonicalize(&probe) {
+        return Ok(match canonical(&probe) {
             Ok(real) => join_rest(real, &rest),
             Err(_) => abs,
         });
@@ -167,4 +167,25 @@ mod tests {
         assert!(!is_inside_parity(root, Path::new("/r/p/..x")));
         assert!(is_inside(root, Path::new("/r/p/..x")));
     }
+}
+
+
+/// `fs::canonicalize`, minus Windows' verbatim prefix: `\\?\C:\x` becomes `C:\x` and
+/// `\\?\UNC\server\share` becomes `\\server\share`, so paths match what Node and users see.
+/// (canonicalize also expands 8.3 short names; the Node side uses the native realpath to match.)
+pub fn canonical(p: &Path) -> std::io::Result<PathBuf> {
+    let c = fs::canonicalize(p)?;
+    #[cfg(windows)]
+    {
+        let s = c.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{rest}")));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return Ok(PathBuf::from(rest));
+            }
+        }
+    }
+    Ok(c)
 }

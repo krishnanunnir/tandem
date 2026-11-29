@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFileAtomic } from "./fsutil.ts";
 import type { AuthOperationOptions, Credential, CredentialInfo, CredentialStore } from "@earendil-works/pi-ai";
 
 export const CRED_KEY_ENV = "HARNESS_CRED_KEY";
@@ -100,14 +101,7 @@ export class EncryptedCredentialStore implements CredentialStore {
 
   private persist(map: Map<string, Credential>) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const tmp = `${this.file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-    try {
-      fs.writeFileSync(tmp, encrypt(this.key, JSON.stringify(Object.fromEntries(map))), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
-    } catch (err) {
-      fs.rmSync(tmp, { force: true });
-      throw err;
-    }
+    writeFileAtomic(this.file, encrypt(this.key, JSON.stringify(Object.fromEntries(map))));
   }
 
   /** Serialize tasks per provider id; the chain is not released before active work settles. */

@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ApiError, registerMethod } from "../api.ts";
+import { writeFileAtomic } from "../fsutil.ts";
 import type { App } from "../app.ts";
 
 const APIS = new Set(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]);
@@ -27,10 +28,7 @@ function readModelsJson(app: App): any {
 
 function writeModelsJson(app: App, data: any) {
   const file = modelsFile(app);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n");
 }
 
 function httpUrl(v: unknown): string {
