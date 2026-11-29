@@ -179,7 +179,7 @@ function createWindow() {
     show: false,
     title: "Tandem",
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#1b1a19" : "#fbfbf9",
-    ...(isMac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
+    ...(isMac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 18 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,

@@ -63,7 +63,9 @@ export class App {
   static async create(opts: AppOptions = {}) {
     const app = new App(opts);
     installFeatures(app);
-    app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline, await app.secureCredentials());
+    // Start from the cached catalog; the network refresh (~1.4s) runs after startup instead of delaying it.
+    app.modelRuntime = await createModelRuntime(app.agentDir, false, await app.secureCredentials());
+    if (!opts.offline) void app.modelRuntime.refresh({ allowNetwork: true }).then(() => app.refreshStates(), () => {});
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
     await autostartMcpControl(app);
     return app;

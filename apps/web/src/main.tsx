@@ -6,7 +6,9 @@ import "./styles/layout.css";
 import "./theme";
 import { App } from "./components/App";
 import { Pairing } from "./components/Pairing";
-import { needsPairing, onAuthLost } from "./transport";
+import { desktop, needsPairing, onAuthLost } from "./transport";
+
+if (desktop?.platform) document.documentElement.dataset.platform = desktop.platform;
 
 function Root() {
   const [paired, setPaired] = useState(() => !needsPairing());

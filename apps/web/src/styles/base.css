@@ -853,3 +853,9 @@ svg { flex: none; }
   .suggest { grid-template-columns: 1fr; }
   .dock-hint { display: none; }
 }
+
+/* macOS desktop (hiddenInset title bar): room for the traffic lights, and the top bars drag the window. */
+[data-platform="darwin"] .sb-top,
+[data-platform="darwin"] .app.collapsed .topbar { padding-left: 84px; }
+[data-platform="darwin"] :is(.sb-top, .topbar) { -webkit-app-region: drag; }
+[data-platform="darwin"] :is(.sb-top, .topbar) :is(button, a, input, select, textarea, [role="button"]) { -webkit-app-region: no-drag; }

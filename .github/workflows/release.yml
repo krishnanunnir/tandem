@@ -45,9 +45,10 @@ jobs:
         shell: bash
         run: |
           # Empty secrets must be unset: electron-builder reads an empty CSC_LINK as a path.
-          [ -n "$CSC_LINK" ] || unset CSC_LINK CSC_KEY_PASSWORD
+          # No certificate: sign ad hoc, or Apple silicon rejects the arm64 app as "damaged".
+          [ -n "$CSC_LINK" ] || { unset CSC_LINK CSC_KEY_PASSWORD; ADHOC="-c.mac.identity=-"; }
           [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          npx electron-builder --publish always ${{ runner.os == 'macOS' && '--arm64 --x64' || '' }}
+          npx electron-builder --publish always ${{ runner.os == 'macOS' && '--arm64 --x64' || '' }} $ADHOC
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || secrets.CSC_LINK }}

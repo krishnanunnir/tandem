@@ -131,7 +131,13 @@ export const onConn = (f: (s: ConnState) => void) => {
 export function connect(onEvents: (events: WireEvent[]) => void): () => void {
   if (bridge) {
     setConn("open");
-    return bridge.onEvents(onEvents);
+    // The desktop bridge has no stream handshake: send the `hello` ourselves, at start and after a sidecar restart.
+    const hello = () => bridge.call("projects.list").then((projects) => onEvents([{ t: "hello", projects }]), () => {});
+    void hello();
+    return bridge.onEvents((events) => {
+      onEvents(events);
+      if (events.some((e) => e.t === "sidecar" && e.state === "ready")) void hello();
+    });
   }
   let es: EventSource | null = null;
   let closed = false;
