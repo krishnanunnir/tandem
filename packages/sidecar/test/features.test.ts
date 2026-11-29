@@ -65,6 +65,9 @@ test("workspace: git status/diff/stage/commit, files, plan", async () => {
   st = await call("git.commit", { message: "add a" });
   assert.equal(st.files.length, 0);
   fs.writeFileSync(path.join(proj, "a.txt"), "two\n");
+  // An unstaged edit is not reported as staged (porcelain v2 writes "." for the index side).
+  st = await call("git.status");
+  assert.deepEqual(st.files.map((f: any) => [f.path, f.index, f.worktree]), [["a.txt", " ", "M"]]);
   st = await call("git.revert", { paths: ["a.txt"] });
   assert.equal(fs.readFileSync(path.join(proj, "a.txt"), "utf8"), "one\n");
   await assert.rejects(call("files.read", { path: "../../etc/passwd" }), /outside the project/);

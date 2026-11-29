@@ -52,6 +52,8 @@ export async function gitStatus(cwd: string) {
   let behind = 0;
   const files: { path: string; index: string; worktree: string; added?: number; removed?: number; orig?: string }[] = [];
   const parts = out.split("\0");
+  // porcelain v2 writes "." for an unchanged side; callers use v1's " ".
+  const xy = (c: string) => (c === "." ? " " : c);
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
     if (!line) continue;
@@ -61,10 +63,10 @@ export async function gitStatus(cwd: string) {
       if (m) (ahead = +m[1]), (behind = +m[2]);
     } else if (line[0] === "1") {
       const f = line.split(" ");
-      files.push({ path: f.slice(8).join(" "), index: f[1][0], worktree: f[1][1] });
+      files.push({ path: f.slice(8).join(" "), index: xy(f[1][0]), worktree: xy(f[1][1]) });
     } else if (line[0] === "2") {
       const f = line.split(" ");
-      files.push({ path: f.slice(9).join(" "), index: f[1][0], worktree: f[1][1], orig: parts[++i] });
+      files.push({ path: f.slice(9).join(" "), index: xy(f[1][0]), worktree: xy(f[1][1]), orig: parts[++i] });
     } else if (line[0] === "u") {
       const f = line.split(" ");
       files.push({ path: f.slice(10).join(" "), index: "U", worktree: "U" });

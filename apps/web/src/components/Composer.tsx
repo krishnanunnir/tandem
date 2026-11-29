@@ -255,7 +255,8 @@ export function Composer({ view }: { view: ProjectView }) {
     }
     change("");
     setMenu(null);
-    if (top && t) {
+    // A shell command (`!cmd`) runs even while a tool call waits for approval.
+    if (top && t && !t.startsWith("!")) {
       approve(top.id, "deny", t);
       app.active?.localUser(t);
       return;
@@ -430,7 +431,7 @@ export function Composer({ view }: { view: ProjectView }) {
               <Icon name="stop" />
             </button>
           ) : (
-            <button className="send" disabled={!has} title={top ? "Decline with these instructions" : busy ? "Queue (Enter) · steer now (⌘Enter)" : "Send (Enter)"} aria-label="Send" onClick={() => submit(false)}>
+            <button className="send" disabled={!has} title={top && !text.trimStart().startsWith("!") ? "Decline with these instructions" : busy ? "Queue (Enter) · steer now (⌘Enter)" : "Send (Enter)"} aria-label="Send" onClick={() => submit(false)}>
               <Icon name="up" />
             </button>
           )}
