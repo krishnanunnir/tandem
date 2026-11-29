@@ -13,7 +13,8 @@
   "scripts": {
     "start": "node src/main.ts",
     "demo": "node src/main.ts --demo",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "build:core": "cargo build -p host-core --release --manifest-path ../../Cargo.toml"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",
