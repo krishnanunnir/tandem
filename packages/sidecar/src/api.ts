@@ -39,7 +39,7 @@ export function registerMethod(name: string, fn: Handler) {
 
 const methods: Record<string, Handler> = {
   // ------------------------------------------------------------ app
-  "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames() }),
+  "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames(), credentialStorage: app.credentialStorage, platform: process.platform }),
   "projects.list": (_p, app) => app.projects(),
   "projects.open": async (p, app) => app.openProject(str(p.path, "path", 4096)),
   "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),

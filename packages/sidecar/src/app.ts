@@ -14,6 +14,7 @@ import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
 import type { HostFeatures } from "./host.ts";
 import type { WireEvent } from "./host.ts";
 import { installFeatures } from "./features/index.ts";
+import { credentialKeyFromEnv, EncryptedCredentialStore } from "./credentials.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
 
@@ -60,9 +61,34 @@ export class App {
   static async create(opts: AppOptions = {}) {
     const app = new App(opts);
     installFeatures(app);
-    app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline);
+    app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline, await app.secureCredentials());
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
     return app;
+  }
+
+  /** Where credentials live: "keychain" (desktop, encrypted with an OS-keychain key) or pi's auth.json. */
+  credentialStorage: "keychain" | "auth.json" = "auth.json";
+
+  /**
+   * In the desktop app Electron passes a key protected by the OS keychain; credentials are then
+   * stored AES-256-GCM encrypted. pi's existing auth.json entries are copied in on first use.
+   */
+  private async secureCredentials() {
+    const key = credentialKeyFromEnv();
+    if (!key) return undefined;
+    const store = new EncryptedCredentialStore(path.join(path.dirname(this.store.file), "credentials.enc"), key);
+    try {
+      if (!(await store.list()).length) {
+        const legacy = JSON.parse(fs.readFileSync(path.join(this.agentDir, "auth.json"), "utf8"));
+        for (const [provider, cred] of Object.entries<any>(legacy ?? {})) {
+          if (cred && typeof cred === "object" && typeof cred.type === "string") await store.modify(provider, async () => cred);
+        }
+      }
+    } catch {
+      /* no pi credentials to import */
+    }
+    this.credentialStorage = "keychain";
+    return store;
   }
 
   // ------------------------------------------------------------ events

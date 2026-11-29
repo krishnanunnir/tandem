@@ -147,9 +147,9 @@ function git(cwd: string, args: string[]): Promise<string> {
   });
 }
 
-export function createModelRuntime(agentDir: string, network: boolean) {
+export function createModelRuntime(agentDir: string, network: boolean, credentials?: any) {
   return ModelRuntime.create({
-    authPath: path.join(agentDir, "auth.json"),
+    ...(credentials ? { credentials } : { authPath: path.join(agentDir, "auth.json") }),
     modelsPath: path.join(agentDir, "models.json"),
     allowModelNetwork: network,
   });

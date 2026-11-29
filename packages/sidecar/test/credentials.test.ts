@@ -110,3 +110,20 @@ test("credentialKeyFromEnv reads and removes the key", () => {
   assert.deepEqual(credentialKeyFromEnv(), key);
   assert.equal(process.env[CRED_KEY_ENV], undefined);
 });
+
+test("App uses the encrypted store when a key is provided and imports pi's auth.json once", async () => {
+  const { randomBytes } = await import("node:crypto");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "harness-app-cred-"));
+  fs.mkdirSync(path.join(base, "agent"), { recursive: true });
+  fs.writeFileSync(path.join(base, "agent", "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "sk-test-123" } }));
+  process.env.HARNESS_CRED_KEY = randomBytes(32).toString("base64");
+  const { App } = await import("../src/app.ts");
+  const app = await App.create({ offline: true, agentDir: path.join(base, "agent"), storeFile: path.join(base, "h", "state.json") });
+  assert.equal(app.credentialStorage, "keychain");
+  assert.equal(process.env.HARNESS_CRED_KEY, undefined); // never visible to tools
+  const models = await app.listModels();
+  assert.ok(models.providers.find((p: any) => p.id === "anthropic")?.stored);
+  const enc = fs.readFileSync(path.join(base, "h", "credentials.enc"), "utf8");
+  assert.ok(!enc.includes("sk-test-123"));
+  await app.dispose();
+});
