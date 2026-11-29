@@ -228,3 +228,25 @@ test("MCP control server: token, initialize, tools/list, harness_prompt", async 
   await call("mcpControl.disable");
   assert.equal(fs.existsSync(st.configFile), false);
 });
+
+test("plugin services, message bus, widgets and completions", async () => {
+  const list = await call("plugins.install", { source: "bundled:project-pulse" });
+  const pp = list.find((p: any) => p.id === "project-pulse");
+  assert.equal(pp.enabled, false); // runs a service: off until enabled
+  assert.equal(pp.contributes.completions[0].trigger, "#");
+  assert.equal(pp.contributes.widgets[0].id, "pulse");
+  const firstTick = waitFor((e) => e.t === "bus" && e.topic === "pulse.tick", 10_000);
+  await call("plugins.setEnabled", { id: "project-pulse", enabled: true });
+  const tick = await firstTick;
+  assert.equal(tick.data.uptime, 0);
+  assert.ok((await call("services.list")).some((s: any) => s.key === "project-pulse:watcher" && s.status === "running"));
+  const pong = waitFor((e) => e.t === "bus" && e.topic === "pulse.pong", 10_000);
+  await call("bus.publish", { topic: "pulse.ping", data: { n: 1 } });
+  assert.deepEqual((await pong).data.echo, { n: 1 });
+  assert.match((await call("plugins.asset", { id: "project-pulse", kind: "widget", name: "pulse" })).content, /harness\.publish/);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok((await call("services.logs", { key: "project-pulse:watcher" })).lines.some((l: string) => /watcher started/.test(l)));
+  await assert.rejects(call("bus.publish", { topic: "bad topic!", data: 1 }), /invalid topic/);
+  await call("plugins.setEnabled", { id: "project-pulse", enabled: false });
+  assert.equal((await call("services.list")).length, 0);
+});

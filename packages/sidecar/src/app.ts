@@ -239,7 +239,19 @@ export class App {
     for (const h of await this.openHosts()) h.pushState();
   }
 
+  private disposers: (() => void)[] = [];
+  onDispose(fn: () => void) {
+    this.disposers.push(fn);
+  }
+
   async dispose() {
+    for (const fn of this.disposers) {
+      try {
+        fn();
+      } catch {
+        /* ignore */
+      }
+    }
     await mcpControlFor(this).stop().catch(() => {});
     this.store.flush();
     for (const h of await this.openHosts().catch(() => [])) await h.dispose().catch(() => {});

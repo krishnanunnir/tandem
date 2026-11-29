@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useBusBridge } from "../components/Widgets";
 import { call, isUnavailable } from "../transport";
 import { resolved } from "../theme";
 
@@ -9,6 +10,8 @@ import { resolved } from "../theme";
 export default function PluginPanel({ title, pluginId, panelId }: { title: string; pluginId: string; panelId: string }) {
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  useBusBridge(frame, `panel:${pluginId}:${panelId}`);
   useEffect(() => {
     call<{ content: string }>("plugins.asset", { id: pluginId, kind: "panel", name: panelId })
       .then((r) => setHtml(r?.content ?? ""))
@@ -23,5 +26,5 @@ export default function PluginPanel({ title, pluginId, panelId }: { title: strin
   if (error) return <div className="wp-empty">{error}</div>;
   if (html == null) return <div className="wp-empty">Loading…</div>;
   if (!html) return <div className="wp-empty">This plugin panel has no content.</div>;
-  return <iframe className="plugin-frame" title={title} sandbox="allow-scripts" srcDoc={doc} referrerPolicy="no-referrer" />;
+  return <iframe ref={frame} className="plugin-frame" title={title} sandbox="allow-scripts" srcDoc={doc} referrerPolicy="no-referrer" />;
 }

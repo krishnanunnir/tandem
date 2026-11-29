@@ -9,8 +9,9 @@ import { goalExtension, goalOf, goalTool, registerGoal } from "./goal.ts";
 import { registerLan } from "./lan.ts";
 import { mcpExtensions, registerMcp } from "./mcp.ts";
 import { registerMcpControl } from "./mcp-control.ts";
-import { pluginResources, registerPlugins } from "./plugins.ts";
+import { pluginResources, registerPlugins, syncServices } from "./plugins.ts";
 import { registerProviders } from "./providers.ts";
+import { registerServices, servicesFor } from "./services.ts";
 import { registerSubagents, subagentTool } from "./subagents.ts";
 import { registerWorkspace } from "./workspace.ts";
 
@@ -27,7 +28,11 @@ export function installFeatures(app: App) {
     registerPlugins();
     registerLan();
     registerMcpControl();
+    registerServices();
   }
+  // Resident plugin services start with the app and stop with it.
+  setImmediate(() => syncServices(app));
+  app.onDispose(() => servicesFor(app).stopAll());
   app.features = {
     extensionFactories: (h: Host) => [goalExtension(h), ...mcpExtensions()],
     customTools: (h: Host) => [subagentTool(h), goalTool(h)],

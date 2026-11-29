@@ -474,3 +474,17 @@ body.resizing iframe { pointer-events: none; }
   .seg.small { width: 100%; }
   .pair-code { font-size: 28px; }
 }
+
+/* Floating plugin widgets */
+.widget {
+  position: fixed; background: var(--bg-raised); border-radius: 14px; box-shadow: var(--shadow-lg);
+  overflow: hidden; display: flex; flex-direction: column; animation: pop .18s var(--ease) both;
+}
+.widget-head {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px 0 12px; cursor: grab;
+  border-bottom: 0.5px solid var(--border); user-select: none; touch-action: none;
+}
+.widget-head:active { cursor: grabbing; }
+.widget-head .t { flex: 1; font-size: 13px; font-weight: 500; color: var(--fg-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.widget-head .icon-btn { width: 26px; height: 26px; }
+.widget iframe { border: 0; width: 100%; display: block; background: transparent; }

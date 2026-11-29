@@ -158,7 +158,8 @@ type UiCmd =
   | { t: "rename" }
   | { t: "workpanel"; tab?: string }
   | { t: "openFolder" }
-  | { t: "sidebar" };
+  | { t: "sidebar" }
+  | { t: "widget"; pluginId: string; widgetId: string; title: string; width?: number; height?: number };
 
 const uiListeners = new Set<(c: UiCmd) => void>();
 export const onUi = (f: (c: UiCmd) => void) => {

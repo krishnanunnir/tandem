@@ -84,7 +84,12 @@ async function readImage(file: File): Promise<Attached | null> {
   return { id: ++attachSeq, url: out, data: out.slice(out.indexOf(",") + 1), mimeType, name: file.name || "image" };
 }
 
-type Menu = { kind: "cmd"; items: Command[]; sel: number } | { kind: "file"; items: string[]; sel: number; range: [number, number] } | null;
+type Snippet = { label: string; insert?: string; description?: string; plugin: string };
+type Menu =
+  | { kind: "cmd"; items: Command[]; sel: number }
+  | { kind: "file"; items: string[]; sel: number; range: [number, number] }
+  | { kind: "snip"; items: Snippet[]; sel: number; range: [number, number]; trigger: string }
+  | null;
 
 export function Composer({ view }: { view: ProjectView }) {
   const st = view.state;
@@ -127,18 +132,27 @@ export function Composer({ view }: { view: ProjectView }) {
 
   // Plugin-contributed slash commands expand to prompts.
   const pluginCmds = useRef<Command[]>([]);
+  // Plugin-contributed completions: trigger character -> items.
+  const pluginSnips = useRef<Map<string, Snippet[]>>(new Map());
   useEffect(() => {
     const load = () =>
       tryCall<PluginInfo[]>("plugins.list", {}, []).then((list) => {
         pluginCmds.current = (Array.isArray(list) ? list : [])
           .filter((p) => p.enabled)
           .flatMap((p) =>
-            (p.contributes?.commands ?? []).map((c) => ({
+            (p.contributes?.commands ?? []).map((c: any) => ({
               cmd: "/" + c.name.replace(/^\//, ""),
               desc: `${c.description ?? "Plugin command"} · ${p.name}`,
               run: (arg: string) => sendText(c.prompt + (arg ? "\n\n" + arg : "")),
             })),
           );
+        const snips = new Map<string, Snippet[]>();
+        for (const p of (Array.isArray(list) ? list : []).filter((p) => p.enabled)) {
+          for (const comp of (p.contributes as any)?.completions ?? []) {
+            snips.set(comp.trigger, [...(snips.get(comp.trigger) ?? []), ...(comp.items ?? []).map((i: any) => ({ ...i, plugin: p.name }))]);
+          }
+        }
+        pluginSnips.current = snips;
       });
     load();
     return app.on("plugins", load);
@@ -156,7 +170,13 @@ export function Composer({ view }: { view: ProjectView }) {
     const before = v.slice(0, pos);
     const slash = /^\/(\S*)$/.exec(before);
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
-    if (slash) {
+    const snip = /(^|\s)([#!%&~^$])([\w-]*)$/.exec(before);
+    const snipItems = snip ? pluginSnips.current.get(snip[2]) : undefined;
+    if (snip && snipItems?.length) {
+      const f = snip[3].toLowerCase();
+      const items = snipItems.filter((i) => i.label.toLowerCase().startsWith(f)).slice(0, 30);
+      setMenu(items.length ? { kind: "snip", items, sel: 0, range: [pos - snip[3].length - 1, pos], trigger: snip[2] } : null);
+    } else if (slash) {
       const f = slash[1].toLowerCase();
       const items = allCommands().filter((c) => c.cmd.slice(1).startsWith(f));
       setMenu(items.length ? { kind: "cmd", items, sel: 0 } : null);
@@ -175,6 +195,19 @@ export function Composer({ view }: { view: ProjectView }) {
 
   const acceptMenu = (m: Menu = menu) => {
     if (!m) return;
+    if (m.kind === "snip") {
+      const it = m.items[m.sel];
+      if (!it) return;
+      const [a, b] = m.range;
+      const ins = (it.insert ?? m.trigger + it.label) + " ";
+      change(text.slice(0, a) + ins + text.slice(b));
+      setMenu(null);
+      requestAnimationFrame(() => {
+        const el = q.current;
+        if (el) el.selectionStart = el.selectionEnd = a + ins.length;
+      });
+      return;
+    }
     if (m.kind === "cmd") {
       const c = m.items[m.sel];
       if (!c) return;
@@ -287,8 +320,20 @@ export function Composer({ view }: { view: ProjectView }) {
       >
         {menu && (
           <div className="menu" role="listbox">
-            <div className="menu-h">{menu.kind === "cmd" ? "Commands" : "Files"}</div>
-            {menu.kind === "cmd"
+            <div className="menu-h">{menu.kind === "cmd" ? "Commands" : menu.kind === "snip" ? "Snippets" : "Files"}</div>
+            {menu.kind === "snip"
+              ? menu.items.map((it, k) => (
+                  <button
+                    key={it.label + k}
+                    className={cx("menu-i", k === menu.sel && "sel")}
+                    onMouseEnter={() => setMenu({ ...menu, sel: k })}
+                    onMouseDown={(e) => (e.preventDefault(), acceptMenu({ ...menu, sel: k }))}
+                  >
+                    <span className="cmd">{menu.trigger + it.label}</span>
+                    <span className="desc">{(it.description ?? it.insert ?? "") + " · " + it.plugin}</span>
+                  </button>
+                ))
+              : menu.kind === "cmd"
               ? menu.items.map((c, k) => (
                   <button
                     key={c.cmd}

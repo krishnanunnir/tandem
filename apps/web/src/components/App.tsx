@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { newSession, onUi, stop, ui } from "../actions";
+import Widgets from "./Widgets";
 import { app, useApp, useProject } from "../store";
 import { connect, onConn } from "../transport";
 import type { ConnState } from "../transport";
@@ -145,6 +146,7 @@ export function App() {
       <Suspense fallback={null}>
         {modal?.t === "settings" && <Settings tab={modal.tab} focus={modal.focus} view={view} onClose={close} />}
         {modal?.t === "palette" && <Palette onClose={close} />}
+        <Widgets />
       </Suspense>
       {modal?.t === "goal" && <GoalModal initial={view.goal} onClose={close} />}
       {modal?.t === "orchestrate" && <OrchestrateModal onClose={close} />}

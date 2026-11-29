@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { ApiError, registerMethod } from "../api.ts";
 import type { App } from "../app.ts";
 import { HARNESS_DIR } from "../host.ts";
+import { servicesFor } from "./services.ts";
 
 /**
  * Bundled plugins dir. From the sources: packages/sidecar/plugins. The desktop
@@ -53,6 +54,12 @@ export interface Manifest {
     extensions?: string[];
     themes?: { id: string; name: string; css: string; dark?: boolean }[];
     panels?: { id: string; title: string; html: string }[];
+    /** Floating windows the user can open from the palette (sandboxed iframes). */
+    widgets?: { id: string; title: string; html: string; width?: number; height?: number }[];
+    /** Composer completions: typing `trigger` offers these items. */
+    completions?: { trigger: string; items: { label: string; insert?: string; description?: string }[] }[];
+    /** Long-running processes started while the plugin is enabled. */
+    services?: { id: string; command: string; args?: string[]; env?: Record<string, string> }[];
     mcpServers?: Record<string, any>;
   };
 }
@@ -73,7 +80,13 @@ function readManifest(dir: string): Manifest {
   if (typeof m.name !== "string" || !m.name.trim()) throw new ApiError("bad_plugin", "plugin.json needs a name");
   // Every contributed path must stay inside the plugin folder.
   const c = m.contributes ?? {};
-  const rel = [c.skills, c.prompts, ...(c.extensions ?? []), ...(c.themes ?? []).map((t: any) => t.css), ...(c.panels ?? []).map((p: any) => p.html)].filter(Boolean);
+  const rel = [c.skills, c.prompts, ...(c.extensions ?? []), ...(c.themes ?? []).map((t: any) => t.css), ...(c.panels ?? []).map((p: any) => p.html), ...(c.widgets ?? []).map((w: any) => w.html)].filter(Boolean);
+  for (const comp of c.completions ?? []) {
+    if (typeof comp?.trigger !== "string" || !/^[#!%&~^$]{1}$/.test(comp.trigger)) throw new ApiError("bad_plugin", "completion triggers must be one of # ! % & ~ ^ $");
+  }
+  for (const svc of c.services ?? []) {
+    if (!/^[\w-]{1,40}$/.test(String(svc?.id)) || typeof svc?.command !== "string") throw new ApiError("bad_plugin", "services need an id and a command");
+  }
   for (const r of rel) {
     const abs = path.resolve(dir, String(r));
     if (!abs.startsWith(path.resolve(dir) + path.sep)) throw new ApiError("bad_plugin", `path escapes the plugin folder: ${r}`);
@@ -83,7 +96,7 @@ function readManifest(dir: string): Manifest {
 
 /** Extensions run code in the agent process and MCP servers launch programs: both need explicit enabling. */
 function runsCode(m: Manifest) {
-  return !!m.contributes?.extensions?.length || !!Object.keys(m.contributes?.mcpServers ?? {}).length;
+  return !!m.contributes?.extensions?.length || !!m.contributes?.services?.length || !!Object.keys(m.contributes?.mcpServers ?? {}).length;
 }
 
 function flags(app: App): Record<string, { enabled: boolean }> {
@@ -147,8 +160,16 @@ function syncMcp(app: App) {
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
 }
 
+/** Start/stop plugin services to match the enabled plugins. */
+export function syncServices(app: App) {
+  const wanted: { pluginId: string; dir: string; spec: any }[] = [];
+  for (const p of installed(app)) if (p.enabled) for (const spec of p.contributes?.services ?? []) wanted.push({ pluginId: p.id, dir: p.dir, spec });
+  servicesFor(app).sync(wanted);
+}
+
 async function reload(app: App) {
   syncMcp(app);
+  syncServices(app);
   for (const h of await app.openHosts()) {
     try {
       if (!h.state().busy) await h.session.reload?.();
@@ -210,6 +231,9 @@ function view(p: ReturnType<typeof installed>[number]) {
       extensions: c.extensions?.length ?? 0,
       themes: (c.themes ?? []).map((t) => ({ id: t.id, name: t.name, dark: t.dark })),
       panels: (c.panels ?? []).map((x) => ({ id: x.id, title: x.title })),
+      widgets: (c.widgets ?? []).map((x) => ({ id: x.id, title: x.title, width: x.width, height: x.height })),
+      completions: (c.completions ?? []).map((x) => ({ trigger: x.trigger, items: (x.items ?? []).slice(0, 500) })),
+      services: (c.services ?? []).map((x) => ({ id: x.id, command: x.command })),
       mcpServers: Object.keys(c.mcpServers ?? {}),
     },
   };
@@ -273,7 +297,7 @@ export function registerPlugins() {
     const plugin = installed(app).find((x) => x.id === p.id && x.enabled);
     if (!plugin) throw new ApiError("not_found", "plugin not enabled");
     const c = plugin.contributes ?? {};
-    const item = p.kind === "theme" ? c.themes?.find((t) => t.id === p.name)?.css : p.kind === "panel" ? c.panels?.find((x) => x.id === p.name)?.html : undefined;
+    const item = p.kind === "theme" ? c.themes?.find((t) => t.id === p.name)?.css : p.kind === "panel" ? c.panels?.find((x) => x.id === p.name)?.html : p.kind === "widget" ? c.widgets?.find((x) => x.id === p.name)?.html : undefined;
     if (!item) throw new ApiError("not_found", "no such asset");
     const file = path.resolve(plugin.dir, item);
     if (!file.startsWith(plugin.dir + path.sep)) throw new ApiError("forbidden", "bad path");
