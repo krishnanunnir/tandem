@@ -1,7 +1,7 @@
 name: Release
 
 # Tag vX.Y.Z to build signed installers for macOS, Windows and Linux and publish them
-# as a GitHub Release (the feed the desktop app's auto-updater reads).
+# as a draft GitHub Release; publishing the draft makes it the auto-update feed.
 #
 # Signing secrets (optional; unsigned builds are produced without them):
 #   macOS:   CSC_LINK, CSC_KEY_PASSWORD (Developer ID .p12, base64),

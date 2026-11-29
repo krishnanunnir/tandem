@@ -93,7 +93,7 @@
         "provider": "github",
         "owner": "krishnanunnir",
         "repo": "harness",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ],
     "nsis": {
