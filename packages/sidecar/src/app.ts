@@ -14,6 +14,7 @@ import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
 import type { HostFeatures } from "./host.ts";
 import type { WireEvent } from "./host.ts";
 import { installFeatures } from "./features/index.ts";
+import { autostartMcpControl, mcpControlFor } from "./features/mcp-control.ts";
 import { credentialKeyFromEnv, EncryptedCredentialStore } from "./credentials.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
@@ -63,6 +64,7 @@ export class App {
     installFeatures(app);
     app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline, await app.secureCredentials());
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
+    await autostartMcpControl(app);
     return app;
   }
 
@@ -238,6 +240,7 @@ export class App {
   }
 
   async dispose() {
+    await mcpControlFor(this).stop().catch(() => {});
     this.store.flush();
     for (const h of await this.openHosts().catch(() => [])) await h.dispose().catch(() => {});
   }

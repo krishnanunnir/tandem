@@ -205,3 +205,26 @@ test("rename a session that is not open", async () => {
     await app2.dispose();
   }
 });
+
+test("MCP control server: token, initialize, tools/list, harness_prompt", async () => {
+  const st = await call("mcpControl.enable");
+  assert.match(st.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+  const cfg = JSON.parse(fs.readFileSync(st.configFile, "utf8"));
+  const auth = cfg.mcpServers.harness.headers.Authorization;
+  const rpc = (body: any, headers: any = { authorization: auth }) =>
+    fetch(st.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+  assert.equal((await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, {})).status, 401);
+  assert.equal((await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { authorization: auth, origin: "https://evil.example" })).status, 403);
+  const init = await (await rpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } })).json();
+  assert.equal(init.result.serverInfo.name, "harness");
+  assert.equal((await rpc({ jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
+  const tools = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
+  assert.deepEqual(tools.result.tools.map((t: any) => t.name), ["harness_projects", "harness_prompt", "harness_status", "harness_transcript"]);
+  faux.setResponses([fauxAssistantMessage("answer via mcp")]);
+  const res = await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "harness_prompt", arguments: { text: "hello from another agent", waitSeconds: 10 } } })).json();
+  assert.equal(res.result.content[0].text, "answer via mcp");
+  const tr = await (await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "harness_transcript", arguments: { limit: 2 } } })).json();
+  assert.match(tr.result.content[0].text, /hello from another agent/);
+  await call("mcpControl.disable");
+  assert.equal(fs.existsSync(st.configFile), false);
+});

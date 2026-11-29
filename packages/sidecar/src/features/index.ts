@@ -8,6 +8,7 @@ import type { Host } from "../host.ts";
 import { goalExtension, goalOf, goalTool, registerGoal } from "./goal.ts";
 import { registerLan } from "./lan.ts";
 import { mcpExtensions, registerMcp } from "./mcp.ts";
+import { registerMcpControl } from "./mcp-control.ts";
 import { pluginResources, registerPlugins } from "./plugins.ts";
 import { registerProviders } from "./providers.ts";
 import { registerSubagents, subagentTool } from "./subagents.ts";
@@ -25,6 +26,7 @@ export function installFeatures(app: App) {
     registerMcp();
     registerPlugins();
     registerLan();
+    registerMcpControl();
   }
   app.features = {
     extensionFactories: (h: Host) => [goalExtension(h), ...mcpExtensions()],

@@ -16,6 +16,44 @@ interface LanStatus {
   devices: { id: string; name: string; created?: number; lastSeen?: number }[];
 }
 
+/** Optional loopback MCP server so other agents (Claude Code, Cursor, pi…) can drive Harness. */
+function McpControlSection() {
+  const ctl = useCall<{ enabled: boolean; url: string; configFile: string }>("mcpControl.status");
+  const [busy, setBusy] = useState(false);
+  if (ctl.unavailable) return null;
+  const s = ctl.data;
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      ctl.setData(await call(s?.enabled ? "mcpControl.disable" : "mcpControl.enable"));
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <h3>Agent control (MCP)</h3>
+      <div className="toggle-row">
+        <div className="grow">
+          Let other agents drive Harness
+          <span className="muted">Runs an MCP server on this machine only (127.0.0.1) with tools to list projects, send prompts and read transcripts. Approvals still appear here.</span>
+        </div>
+        <Switch on={!!s?.enabled} disabled={busy || !s} label="Enable MCP control server" onClick={toggle} />
+      </div>
+      {s?.enabled && (
+        <div className="kv">
+          <span>Client config (with token)</span>
+          <span className="v">
+            {s.configFile}{" "}
+            <button className="btn-sm" onClick={() => copyText(s.configFile)}>Copy path</button>
+          </span>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function RemotePane() {
   const lan = useCall<LanStatus>("lan.status");
   const [, tick] = useState(0);
@@ -88,6 +126,7 @@ export function RemotePane() {
           </div>
         </>
       )}
+      <McpControlSection />
       <h3>Paired devices</h3>
       {!s?.devices?.length ? (
         <p className="muted">No devices paired.</p>
