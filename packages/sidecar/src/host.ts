@@ -21,6 +21,7 @@ import { Guard, PLAN_PROMPT } from "./guard.ts";
 import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
+import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
 export const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
@@ -65,6 +66,10 @@ export interface HostOptions {
   features?: HostFeatures;
   /** Global per-tool permission overrides. */
   policy?: Policy;
+  /** Use the Rust host core when its binary is available (default true). */
+  useCore?: boolean;
+  /** Strip secret-looking variables from shell commands' environment (default true). */
+  scrubEnv?: boolean;
 }
 
 export interface HostFeatures {
@@ -156,6 +161,9 @@ export class Host {
   readonly agentDir: string;
   readonly guard: Guard;
   runtime!: AgentSessionRuntime;
+  /** Rust host core for this project (policy, sandboxed file/shell ops, audit), if available. */
+  core?: HostCore;
+  private policyListener?: (tool: string, action: any) => void;
   modelRuntime!: ModelRuntime;
   private opts: HostOptions;
   private listeners = new Set<(ev: WireEvent) => void>();
@@ -202,6 +210,7 @@ export class Host {
 
   private async init() {
     this.modelRuntime = this.opts.modelRuntime ?? await createModelRuntime(this.agentDir, !this.opts.offline);
+    await this.startCore();
     const preferred = await this.opts.setupModels?.(this.modelRuntime);
     const guard = this.guard;
     const host = this;
@@ -235,7 +244,7 @@ export class Host {
       } as any);
       let model: any;
       if (preferred) model = modelRuntime.getModel(preferred.provider, preferred.id);
-      const tools = features?.toolOverrides?.(host);
+      const tools = host.sandboxedTools() ?? features?.toolOverrides?.(host);
       const created = await createAgentSessionFromServices({
         services,
         sessionManager,
@@ -252,6 +261,40 @@ export class Host {
     this.runtime.setBeforeSessionInvalidate(() => this.guard.cancelAll());
     await this.bind();
     this.branch = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || (await git(this.cwd, ["rev-parse", "--short", "HEAD"]));
+  }
+
+  private async startCore() {
+    const bin = this.opts.useCore === false || process.env.HARNESS_NO_CORE ? undefined : findHostCoreBinary();
+    if (!bin) return;
+    try {
+      this.core = await HostCore.start(bin, {
+        root: this.cwd,
+        rulesFile: path.join(HARNESS_DIR, "permissions.json"),
+        policyFile: path.join(HARNESS_DIR, "core-policy.json"),
+        auditDir: path.join(HARNESS_DIR, "audit"),
+        scrubEnv: this.opts.scrubEnv ?? true,
+      });
+      // Keep the core's override table equal to the global policy.
+      const policy = this.opts.policy;
+      if (policy) {
+        const current = (await this.core.request("policy.get")).tools ?? {};
+        for (const t of Object.keys(current)) if (!(t in policy.tools)) await this.core.request("policy.setTool", { tool: t, action: null });
+        for (const [t, a] of Object.entries(policy.tools)) await this.core.request("policy.setTool", { tool: t, action: a });
+        this.policyListener = (tool, action) => this.core?.request("policy.setTool", { tool, action }).catch(() => {});
+        policy.listeners.add(this.policyListener);
+      }
+      this.guard.core = this.core as any;
+    } catch (err: any) {
+      console.error(`harness: host core unavailable, using in-process policy and tools (${err?.message ?? err})`);
+      this.core = undefined;
+    }
+  }
+
+  /** pi's built-in tools with every file and shell operation routed through the Rust core. */
+  sandboxedTools(): any[] | undefined {
+    if (!this.core) return undefined;
+    const options = createSandboxedToolOptions(this.core, { allowOutside: (p) => this.guard.allowsOutside(p) });
+    return createSandboxedToolDefinitions(this.cwd, options);
   }
 
   /** (Re)subscribe to the active session after creation or replacement. */
@@ -405,6 +448,7 @@ export class Host {
       trust: { needed: this.trustNeeded, trusted: this.trusted, resources: this.trustNeeded ? projectResources(this.cwd) : [] },
       tools: s.getActiveToolNames(),
       autoCompaction: s.autoCompactionEnabled,
+      sandbox: this.core ? { engine: "host-core", version: this.core.version, scrubEnv: this.opts.scrubEnv ?? true } : { engine: "in-process" },
       modelError: this.modelRuntime.getError() ?? null,
       interrupted: this.interrupted(),
       ...(this.opts.features?.state?.(this) ?? {}),
@@ -456,7 +500,7 @@ export class Host {
   async newSession() {
     this.guard.cancelAll();
     await this.runtime.newSession();
-    this.guard.sessionRules.clear();
+    this.guard.clearSession();
     await this.bind();
   }
 
@@ -465,7 +509,7 @@ export class Host {
     if (!known.some((s) => s.path === file)) throw new Error("unknown session");
     this.guard.cancelAll();
     await this.runtime.switchSession(file);
-    this.guard.sessionRules.clear();
+    this.guard.clearSession();
     await this.bind();
   }
 
@@ -638,7 +682,9 @@ export class Host {
   async dispose() {
     this.guard.cancelAll();
     this.unsubscribe?.();
+    if (this.policyListener) this.opts.policy?.listeners.delete(this.policyListener);
     await this.runtime.dispose();
+    await this.core?.dispose().catch(() => {});
   }
 }
 

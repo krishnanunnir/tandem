@@ -137,6 +137,8 @@ export type ToolAction = "allow" | "ask" | "deny";
 export class Policy {
   file: string;
   tools: Record<string, ToolAction> = {};
+  /** Notified on every change (the Rust core keeps its own copy in sync). */
+  listeners = new Set<(tool: string, action: ToolAction | null) => void>();
   constructor(file: string) {
     this.file = file;
     try {
@@ -153,7 +155,14 @@ export class Policy {
     const tmp = this.file + "." + process.pid + ".tmp";
     fs.writeFileSync(tmp, JSON.stringify({ tools: this.tools }, null, 2), { mode: 0o600 });
     fs.renameSync(tmp, this.file);
+    for (const fn of this.listeners) fn(tool, action);
   }
+}
+
+/** The subset of the Rust host core the guard needs (see hostcore.ts). */
+export interface PolicyCore {
+  evaluate(tool: string, input: Record<string, unknown>, mode: string): Promise<Verdict>;
+  request(method: string, params?: Record<string, unknown>): Promise<any>;
 }
 
 export class Guard {
@@ -168,6 +177,10 @@ export class Guard {
   onModeChange: (mode: Mode) => void = () => {};
   private rulesFile: string;
   policy?: Policy;
+  /** When set, verdicts and rule persistence come from the Rust host core. */
+  core?: PolicyCore;
+  /** Absolute paths outside the project the user approved for this session. */
+  private grants = new Set<string>();
 
   constructor(cwd: string, rulesFile: string, policy?: Policy) {
     this.policy = policy;
@@ -187,6 +200,7 @@ export class Guard {
   }
 
   private saveProjectRules() {
+    if (this.core) return; // the core persists project rules (same file format)
     let all: Record<string, string[]> = {};
     try {
       all = JSON.parse(fs.readFileSync(this.rulesFile, "utf8")) ?? {};
@@ -213,6 +227,26 @@ export class Guard {
   removeRule(key: string) {
     this.sessionRules.delete(key);
     if (this.projectRules.delete(key)) this.saveProjectRules();
+    this.core?.request("rules.remove", { key }).catch(() => {});
+  }
+
+  clearSession() {
+    this.sessionRules.clear();
+    this.grants.clear();
+    this.core?.request("rules.clearSession").catch(() => {});
+  }
+
+  /** May a tool touch this absolute path outside the project? (bypass, approved paths, folder rules) */
+  allowsOutside(abs: string): boolean {
+    if (this.mode === "bypass") return true;
+    for (const g of this.grants) if (abs === g || abs.startsWith(g + path.sep)) return true;
+    for (const key of [...this.sessionRules, ...this.projectRules]) {
+      if (key.startsWith("dir:")) {
+        const d = key.slice(4);
+        if (abs === d || abs.startsWith(d + path.sep)) return true;
+      }
+    }
+    return false;
   }
 
   private hasRule(key: string) {
@@ -295,8 +329,18 @@ export class Guard {
     input: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<{ block: true; reason: string } | undefined> {
-    const v = this.evaluate(toolName, input);
-    if (v.action === "allow") return undefined;
+    let v: Verdict;
+    try {
+      v = this.core ? await this.core.evaluate(toolName, input, this.mode) : this.evaluate(toolName, input);
+    } catch {
+      v = this.evaluate(toolName, input); // core unavailable: same policy in-process
+    }
+    const outside = toolPaths(input).map((p) => realResolve(this.cwd, p)).filter((p) => !isInside(this.root, p));
+    if (v.action === "allow") {
+      // Read-only access allowed by a folder rule still needs a grant for the sandboxed ops.
+      for (const p of outside) this.grants.add(p);
+      return undefined;
+    }
     if (v.action === "deny") return { block: true, reason: v.reason };
 
     const req: ApprovalRequest = {
@@ -324,6 +368,7 @@ export class Guard {
       if (signal?.aborted) onAbort();
     });
 
+    if (decision.allow) for (const p of outside) this.grants.add(p);
     if (decision.allow && decision.remember && req.rule) {
       if (req.rule.key === "tool:edits" && decision.remember === "session") {
         this.setMode("acceptEdits");
@@ -333,6 +378,7 @@ export class Guard {
           this.projectRules.add(req.rule.key);
           this.saveProjectRules();
         }
+        this.core?.request("rules.add", { key: req.rule.key, scope: decision.remember }).catch(() => {});
       }
     }
     if (decision.allow) return undefined;

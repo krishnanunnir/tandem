@@ -59,7 +59,8 @@ export async function runChild(host: Host, o: ChildOptions): Promise<{ text: str
     thinkingLevel: parent.thinkingLevel,
     sessionManager,
     resourceLoader,
-    tools: DEFAULT_TOOLS,
+    // Children use the same sandboxed tools (Rust core) as the parent when available.
+    ...(host.sandboxedTools() ? { noTools: "builtin", customTools: host.sandboxedTools() } : { tools: DEFAULT_TOOLS }),
   } as any);
   try {
     await session.bindExtensions({});
