@@ -38,7 +38,11 @@ jobs:
           lipo -info target/release/host-core
       - name: Package
         working-directory: apps/desktop
-        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+        run: |
+          # Empty secrets must be unset: electron-builder reads an empty CSC_LINK as a path.
+          [ -n "$CSC_LINK" ] || unset CSC_LINK CSC_KEY_PASSWORD
+          [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          npx electron-builder --mac dmg --arm64 --x64 --publish never
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
