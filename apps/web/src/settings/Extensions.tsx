@@ -170,18 +170,57 @@ export function McpPane({ view }: { view: ProjectView }) {
 interface MarketItem {
   id: string;
   name: string;
+  version?: string;
   description?: string;
+  author?: string;
   source: string;
   installed?: boolean;
+  runsCode?: boolean;
+  remote?: boolean;
+  kinds?: string[];
+}
+
+/** Plugin contribution kinds: label, icon, and a hue for the tile. */
+const KINDS: Record<string, [string, string, string]> = {
+  theme: ["Theme", "palette", "violet"],
+  panel: ["Panel", "panel", "blue"],
+  commands: ["Commands", "command", "teal"],
+  skills: ["Skills", "book", "amber"],
+  mcp: ["MCP", "server", "green"],
+  extension: ["Extension", "puzzle", "slate"],
+  service: ["Service", "play", "slate"],
+};
+const FILTERS = ["all", "theme", "panel", "commands", "skills", "mcp"] as const;
+
+function KindTile({ kinds }: { kinds?: string[] }) {
+  const k = KINDS[kinds?.[0] ?? ""] ?? ["", "puzzle", "slate"];
+  return (
+    <span className={cx("plug-tile", `hue-${k[2]}`)}>
+      <Icon name={k[1]} />
+    </span>
+  );
+}
+
+function KindBadges({ kinds, runsCode }: { kinds?: string[]; runsCode?: boolean }) {
+  return (
+    <span className="plug-badges">
+      {(kinds ?? []).map((k) => (
+        <span key={k} className={cx("plug-badge", `hue-${KINDS[k]?.[2] ?? "slate"}`)}>{KINDS[k]?.[0] ?? k}</span>
+      ))}
+      {runsCode && <span className="plug-badge warn" title="Starts programs or runs code in the agent; installed disabled">Runs code</span>}
+    </span>
+  );
 }
 
 export function PluginsPane() {
-  const plugins = useCall<PluginInfo[]>("plugins.list");
+  const plugins = useCall<(PluginInfo & { kinds?: string[]; author?: string })[]>("plugins.list");
   const market = useCall<MarketItem[]>("plugins.marketplace");
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const run = async (method: string, params: object, ok?: string) => {
-    setBusy(method + JSON.stringify(params));
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
+  const run = async (key: string, method: string, params: object, ok?: string) => {
+    setBusy(key);
     try {
       plugins.setData(await call<PluginInfo[]>(method, params));
       market.reload();
@@ -191,67 +230,101 @@ export function PluginsPane() {
     }
     setBusy(null);
   };
+  const match = (x: { name: string; description?: string; kinds?: string[] }) =>
+    (filter === "all" || (x.kinds ?? []).includes(filter)) &&
+    (!q.trim() || `${x.name} ${x.description ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = (market.data ?? []).filter(match);
+  const count = (f: string) => (market.data ?? []).filter((m) => f === "all" || (m.kinds ?? []).includes(f)).length;
+
   if (plugins.unavailable) return <><h3>Plugins</h3><Unavailable what="Plugin management" /></>;
   return (
     <>
-      <h3>Installed</h3>
+      <h3>Installed{plugins.data?.length ? <span className="faint"> · {plugins.data.length}</span> : null}</h3>
       {plugins.loading && !plugins.data && <div className="muted">Loading…</div>}
-      {plugins.data?.length === 0 && <p className="muted">No plugins installed.</p>}
-      {plugins.data?.map((p) => {
-        const c = p.contributes ?? {};
-        const bits = [c.commands?.length && `${c.commands.length} commands`, c.panels?.length && `${c.panels.length} panels`, c.themes?.length && `${c.themes.length} themes`, c.skills && "skills", c.extensions?.length && "extensions", c.mcpServers && Object.keys(c.mcpServers).length && "MCP"].filter(Boolean);
-        return (
-          <div className="ext-row" key={p.id}>
-            <Icon name="puzzle" className="ext-ic" />
-            <div className="nm">
-              <div>
-                {p.name} {p.version && <span className="faint small">v{p.version}</span>}
-                {(p as any).runsCode && <span className="tag warn" title="Runs code on your machine">runs code</span>}
-              </div>
-              {p.description && <div className="st">{p.description}</div>}
-              {bits.length > 0 && <div className="st faint">{bits.join(" · ")}</div>}
-            </div>
-            <Switch
-              on={p.enabled}
-              label={`Enable ${p.name}`}
-              onClick={() => {
-                if (!p.enabled && (p as any).runsCode && !confirm(`${p.name} runs code on your machine (extensions or MCP servers). Enable it?`)) return;
-                run("plugins.setEnabled", { id: p.id, enabled: !p.enabled });
-              }}
-            />
-            <button className="icon-btn" title="Uninstall" onClick={() => confirm(`Uninstall ${p.name}?`) && run("plugins.uninstall", { id: p.id }, "Uninstalled")}>
-              <Icon name="trash" />
-            </button>
-          </div>
-        );
-      })}
-      <h3>Marketplace</h3>
-      {market.unavailable && <p className="muted">The marketplace isn't available in this backend.</p>}
-      {market.data?.length === 0 && <p className="muted">No plugins listed.</p>}
-      {market.data?.map((m) => (
-        <div className="ext-row" key={m.id}>
-          <Icon name="puzzle" className="ext-ic" />
+      {plugins.data?.length === 0 && <p className="muted">Nothing installed yet. Pick something from the marketplace below.</p>}
+      {plugins.data?.map((p) => (
+        <div className={cx("plug-row", !p.enabled && "off")} key={p.id}>
+          <KindTile kinds={p.kinds} />
           <div className="nm">
-            <div>{m.name}</div>
-            {m.description && <div className="st">{m.description}</div>}
+            <div className="t">
+              {p.name} {p.version && <span className="faint small">v{p.version}</span>}
+            </div>
+            {p.description && <div className="st">{p.description}</div>}
+            <KindBadges kinds={p.kinds} runsCode={p.runsCode} />
           </div>
-          {m.installed ? (
-            <span className="tag ok">Installed</span>
-          ) : (
-            <button className="btn-sm" disabled={!!busy} onClick={() => run("plugins.install", { source: m.source }, `Installed ${m.name}`)}>
-              Install
-            </button>
-          )}
+          <Switch
+            on={p.enabled}
+            label={`Enable ${p.name}`}
+            onClick={() => {
+              if (!p.enabled && p.runsCode && !confirm(`${p.name} runs code on your machine (extensions, services or MCP servers). Enable it?`)) return;
+              run(p.id, "plugins.setEnabled", { id: p.id, enabled: !p.enabled });
+            }}
+          />
+          <button className="icon-btn" title="Uninstall" aria-label={`Uninstall ${p.name}`} onClick={() => confirm(`Uninstall ${p.name}?`) && run(p.id, "plugins.uninstall", { id: p.id }, "Uninstalled")}>
+            <Icon name="trash" />
+          </button>
         </div>
       ))}
-      <h3>Install from a path or git URL</h3>
-      <div className="url-row">
-        <input className="input mono" value={source} onChange={(e) => setSource(e.target.value)} placeholder="/path/to/plugin, plugin.piplug or https://github.com/…" spellCheck={false} />
-        <button className="btn" disabled={!source.trim() || !!busy} onClick={async () => (await run("plugins.install", { source: source.trim() }, "Installed"), setSource(""))}>
-          Install
-        </button>
+
+      <div className="plug-market-h">
+        <h3>Marketplace</h3>
+        <div className="plug-search">
+          <Icon name="search" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search plugins" spellCheck={false} aria-label="Search plugins" />
+        </div>
       </div>
-      <p className="muted small">Plugins can add slash commands, skills, prompt templates, themes, work-panel pages and MCP servers. Those that run code are installed disabled.</p>
+      <div className="plug-filters" role="tablist" aria-label="Filter by type">
+        {FILTERS.map((f) => (
+          <button key={f} role="tab" aria-selected={filter === f} className={cx("plug-chip", filter === f && "on")} onClick={() => setFilter(f)}>
+            {f === "all" ? "All" : KINDS[f][0]} <span className="n">{count(f)}</span>
+          </button>
+        ))}
+      </div>
+      {market.unavailable && <p className="muted">The marketplace isn't available in this backend.</p>}
+      {market.loading && !market.data && <div className="muted">Loading…</div>}
+      {market.data && shown.length === 0 && <p className="muted">No plugins match.</p>}
+      <div className="plug-grid">
+        {shown.map((m) => (
+          <div className="plug-card" key={m.id}>
+            <div className="top">
+              <KindTile kinds={m.kinds} />
+              <div className="nm">
+                <div className="t">{m.name}</div>
+                <div className="by faint small">
+                  {m.version && `v${m.version}`}
+                  {m.version && m.author && " · "}
+                  {m.author}
+                  {m.remote && <span className="plug-badge">community</span>}
+                </div>
+              </div>
+            </div>
+            {m.description && <p className="d">{m.description}</p>}
+            <div className="foot">
+              <KindBadges kinds={m.kinds} runsCode={m.runsCode} />
+              {m.installed ? (
+                <span className="plug-installed">
+                  <Icon name="check" /> Installed
+                </span>
+              ) : (
+                <button className="btn-sm primary" disabled={!!busy} onClick={() => run(m.id, "plugins.install", { source: m.source }, `Installed ${m.name}`)}>
+                  {busy === m.id ? "Installing…" : "Install"}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="plug-manual">
+        <div className="t">Install from a folder, a .piplug file or a git URL</div>
+        <div className="url-row">
+          <input className="input mono" value={source} onChange={(e) => setSource(e.target.value)} placeholder="/path/to/plugin, plugin.piplug or https://github.com/…" spellCheck={false} />
+          <button className="btn" disabled={!source.trim() || !!busy} onClick={async () => (await run("manual", "plugins.install", { source: source.trim() }, "Installed"), setSource(""))}>
+            Install
+          </button>
+        </div>
+        <p className="muted small">Plugins can add slash commands, skills, prompt templates, themes, Work Panel pages and MCP servers. Plugins that run code are installed disabled.</p>
+      </div>
     </>
   );
 }

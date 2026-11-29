@@ -99,6 +99,20 @@ function runsCode(m: Manifest) {
   return !!m.contributes?.extensions?.length || !!m.contributes?.services?.length || !!Object.keys(m.contributes?.mcpServers ?? {}).length;
 }
 
+/** What a plugin adds, for marketplace badges and filters. */
+function kinds(m: Manifest): string[] {
+  const c: any = m.contributes ?? {};
+  const k: string[] = [];
+  if (c.themes?.length) k.push("theme");
+  if (c.panels?.length || c.widgets?.length) k.push("panel");
+  if (c.commands?.length || c.prompts || c.completions?.length) k.push("commands");
+  if (c.skills) k.push("skills");
+  if (Object.keys(c.mcpServers ?? {}).length) k.push("mcp");
+  if (c.extensions?.length) k.push("extension");
+  if (c.services?.length) k.push("service");
+  return k;
+}
+
 function flags(app: App): Record<string, { enabled: boolean }> {
   return app.store.setting<Record<string, { enabled: boolean }>>("plugins", {});
 }
@@ -224,6 +238,7 @@ function view(p: ReturnType<typeof installed>[number]) {
     author: p.author,
     enabled: p.enabled,
     runsCode: p.runsCode,
+    kinds: kinds(p),
     contributes: {
       commands: c.commands ?? [],
       skills: !!c.skills,
@@ -248,7 +263,7 @@ export function registerPlugins() {
       for (const id of fs.readdirSync(BUNDLED).sort()) {
         try {
           const m = readManifest(path.join(BUNDLED, id));
-          out.push({ id: m.id, name: m.name, description: m.description, author: m.author, source: `bundled:${id}`, installed: have.has(m.id), runsCode: runsCode(m) });
+          out.push({ id: m.id, name: m.name, version: m.version, description: m.description, author: m.author, source: `bundled:${id}`, installed: have.has(m.id), runsCode: runsCode(m), kinds: kinds(m) });
         } catch {
           /* skip */
         }
@@ -261,7 +276,7 @@ export function registerPlugins() {
         const list: any = await r.json();
         for (const e of Array.isArray(list) ? list.slice(0, 500) : []) {
           if (!ID.test(String(e?.id)) || typeof e?.source !== "string" || out.some((x) => x.id === e.id)) continue;
-          out.push({ id: e.id, name: String(e.name ?? e.id), description: String(e.description ?? ""), author: e.author, source: e.source, installed: have.has(e.id), remote: true });
+          out.push({ id: e.id, name: String(e.name ?? e.id), version: typeof e.version === "string" ? e.version : undefined, description: String(e.description ?? ""), author: e.author, source: e.source, installed: have.has(e.id), remote: true, kinds: Array.isArray(e.kinds) ? e.kinds.map(String).slice(0, 8) : [] });
         }
       } catch {
         /* offline: bundled only */
