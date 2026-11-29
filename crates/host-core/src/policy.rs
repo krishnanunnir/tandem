@@ -284,26 +284,34 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
     (v, false)
 }
 
-/// Full evaluation: `Guard.evaluate` semantics plus the per-tool override table.
+/// Full evaluation: exact port of `Guard.evaluate` (evaluateBase + the per-tool override layer).
 ///
 /// - bypass mode allows everything (overrides are ignored);
 /// - `deny` always wins otherwise;
-/// - `allow` turns an ask into allow, except safety-floor asks; it never lifts a plan-mode refusal;
-/// - `ask` turns an allow into ask (with no reusable rule, since the override would ignore it).
+/// - `ask` turns an allow into ask (no reusable rule);
+/// - `allow` turns an ask into allow unless the ask carries a warning or its reason mentions
+///   "outside the project" / "sensitive" (the safety floor); it never lifts a refusal.
 pub fn evaluate(ctx: &Ctx, tool: &str, input: &Value, overrides: &BTreeMap<String, Action>) -> Verdict {
+    static FLOOR: OnceLock<Regex> = OnceLock::new();
     if ctx.mode == Mode::Bypass {
         return Verdict::new(Action::Allow, "bypass mode");
     }
-    let ov = overrides.get(tool).copied();
-    if ov == Some(Action::Deny) {
-        return Verdict::new(Action::Deny, format!("The {tool} tool is blocked by the project's tool policy."));
+    let (base, _) = evaluate_base(ctx, tool, input);
+    let Some(ov) = overrides.get(tool).copied() else { return base };
+    if ov == Action::Deny {
+        return Verdict::new(Action::Deny, format!("The {tool} tool is disabled in Harness settings."));
     }
-    let (v, floor) = evaluate_base(ctx, tool, input);
-    match (ov, v.action) {
-        (Some(Action::Allow), Action::Ask) if !floor => Verdict::new(Action::Allow, format!("{tool} allowed by tool policy")),
-        (Some(Action::Ask), Action::Allow) => Verdict::new(Action::Ask, format!("The tool policy asks before every {tool} call")),
-        _ => v,
+    if base.action == Action::Deny {
+        return base;
     }
+    if ov == Action::Ask && base.action == Action::Allow {
+        return Verdict::new(Action::Ask, format!("Settings require approval for {tool}"));
+    }
+    let floor = FLOOR.get_or_init(|| Regex::new(r"(?i)outside the project|sensitive").unwrap());
+    if ov == Action::Allow && base.action == Action::Ask && base.warning.is_none() && !floor.is_match(&base.reason) {
+        return Verdict::new(Action::Allow, format!("{tool} allowed in settings"));
+    }
+    base
 }
 
 #[cfg(test)]

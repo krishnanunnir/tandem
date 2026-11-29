@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { Guard } from "../src/guard.ts";
+import { Guard, Policy } from "../src/guard.ts";
 import type { Mode } from "../src/guard.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, envDelta, findHostCoreBinary, HostCore, sniffImageMimeType } from "../src/hostcore.ts";
 
@@ -83,6 +83,39 @@ test("project rules use guard.ts's file format", { skip }, async () => {
   assert.deepEqual(await core.request("rules.list"), { session: ["bash:npm test"], project: ["bash:npm test"] });
   await core.request("rules.remove", { key: "bash:npm test" });
   assert.equal(new Guard(root, rulesFile).evaluate("bash", { command: "npm test" }).action, "ask");
+});
+
+test("tool overrides match Guard + Policy on the same policy file", { skip }, async () => {
+  const policy = new Policy(policyFile);
+  const g = new Guard(root, path.join(base, "guard-rules-2.json"), policy);
+  const cases: [string, Record<string, unknown>][] = [
+    ["bash", { command: "npm test" }],
+    ["bash", { command: "sudo rm -rf /" }],
+    ["read", { path: "a" }],
+    ["read", { path: "/etc/passwd" }],
+    ["edit", { path: "a" }],
+    ["write", { path: "../x" }],
+    ["write", { path: ".env" }],
+    ["mcp_x", {}],
+    ["sensitive_tool", {}],
+  ];
+  const tables: Record<string, "allow" | "ask" | "deny">[] = [
+    { bash: "allow", read: "ask", edit: "deny", write: "allow", mcp_x: "allow", sensitive_tool: "allow" },
+    { bash: "ask", read: "allow", edit: "allow", write: "deny", mcp_x: "deny" },
+  ];
+  for (const table of tables) {
+    for (const k of Object.keys(policy.tools)) policy.set(k, null);
+    // The sidecar's Policy writes the file; the core picks the change up from disk.
+    for (const [k, v] of Object.entries(table)) policy.set(k, v);
+    for (const mode of ["ask", "acceptEdits", "plan", "bypass"] as Mode[]) {
+      g.setMode(mode);
+      for (const [tool, input] of cases) {
+        const expected = JSON.parse(JSON.stringify(g.evaluate(tool, input)));
+        assert.deepEqual(await core.evaluate(tool, input, mode), expected, `${JSON.stringify(table)} ${mode} ${tool} ${JSON.stringify(input)}`);
+      }
+    }
+  }
+  for (const k of Object.keys(policy.tools)) policy.set(k, null);
 });
 
 test("tool override table", { skip }, async () => {

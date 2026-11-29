@@ -23,10 +23,38 @@ pub struct Project {
     policy_file: PathBuf,
     session_rules: Mutex<BTreeSet<String>>,
     project_rules: Mutex<BTreeSet<String>>,
-    overrides: Mutex<BTreeMap<String, Action>>,
+    overrides: Mutex<Overrides>,
     pub audit: Option<Audit>,
     pub scrub_env: bool,
     pub env_allow: HashSet<String>,
+}
+
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+struct Overrides {
+    stamp: Stamp,
+    tools: BTreeMap<String, Action>,
+}
+
+fn file_stamp(file: &Path) -> Stamp {
+    fs::metadata(file).ok().map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
+}
+
+fn load_overrides(file: &Path) -> BTreeMap<String, Action> {
+    let mut out = BTreeMap::new();
+    if let Some(Value::Object(tools)) = read_json_object(file).get("tools") {
+        for (k, v) in tools {
+            if let Some(a) = v.as_str().and_then(Action::parse) {
+                out.insert(k.clone(), a);
+            }
+        }
+    }
+    out
+}
+
+fn tools_json(tools: &BTreeMap<String, Action>) -> Value {
+    let m: Map<String, Value> = tools.iter().map(|(k, v)| (k.clone(), json!(v.as_str()))).collect();
+    json!({ "tools": m })
 }
 
 fn read_json_object(file: &Path) -> Map<String, Value> {
@@ -84,14 +112,7 @@ impl Project {
             Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
             _ => BTreeSet::new(),
         };
-        let mut overrides = BTreeMap::new();
-        if let Some(Value::Object(tools)) = read_json_object(&p.policy_file).get(&root_key).and_then(|v| v.get("tools")) {
-            for (k, v) in tools {
-                if let Some(a) = v.as_str().and_then(Action::parse) {
-                    overrides.insert(k.clone(), a);
-                }
-            }
-        }
+        let overrides = Overrides { stamp: file_stamp(&p.policy_file), tools: load_overrides(&p.policy_file) };
         Ok(Project {
             cwd,
             root,
@@ -115,42 +136,47 @@ impl Project {
 
     // ------------------------------------------------------------------ policy
 
+    /// The override table, reloaded when the (global, shared) policy file changed on disk:
+    /// the sidecar's `Policy` and other projects' cores may write it too.
+    fn overrides(&self) -> std::sync::MutexGuard<'_, Overrides> {
+        let mut o = self.overrides.lock().unwrap();
+        let stamp = file_stamp(&self.policy_file);
+        if stamp != o.stamp {
+            o.tools = load_overrides(&self.policy_file);
+            o.stamp = stamp;
+        }
+        o
+    }
+
     pub fn evaluate(&self, tool: &str, input: &Value, mode: Mode) -> Verdict {
         let session = self.session_rules.lock().unwrap();
         let project = self.project_rules.lock().unwrap();
         let has_rule = |k: &str| session.contains(k) || project.contains(k);
         let ctx = policy::Ctx { root: &self.root, cwd: &self.cwd, mode, has_rule: &has_rule };
-        let overrides = self.overrides.lock().unwrap();
-        policy::evaluate(&ctx, tool, input, &overrides)
+        let overrides = self.overrides();
+        policy::evaluate(&ctx, tool, input, &overrides.tools)
     }
 
     pub fn policy_json(&self) -> Value {
-        let o = self.overrides.lock().unwrap();
-        let tools: Map<String, Value> = o.iter().map(|(k, v)| (k.clone(), json!(v.as_str()))).collect();
-        json!({ "tools": tools })
+        tools_json(&self.overrides().tools)
     }
 
+    /// Same file format as guard.ts `Policy.set`: `{ "tools": { … } }`, atomic, mode 0600.
     pub fn set_tool(&self, tool: &str, action: Option<Action>) -> R<Value> {
-        {
-            let mut o = self.overrides.lock().unwrap();
-            match action {
-                Some(a) => {
-                    o.insert(tool.to_string(), a);
-                }
-                None => {
-                    o.remove(tool);
-                }
+        let mut o = self.overrides.lock().unwrap();
+        // Read-modify-write from disk so concurrent writers' entries survive.
+        o.tools = load_overrides(&self.policy_file);
+        match action {
+            Some(a) => {
+                o.tools.insert(tool.to_string(), a);
             }
-            let mut all = read_json_object(&self.policy_file);
-            if o.is_empty() {
-                all.remove(&self.root_key);
-            } else {
-                let tools: Map<String, Value> = o.iter().map(|(k, v)| (k.clone(), json!(v.as_str()))).collect();
-                all.insert(self.root_key.clone(), json!({ "tools": tools }));
+            None => {
+                o.tools.remove(tool);
             }
-            write_json_atomic(&self.policy_file, &Value::Object(all))?;
         }
-        Ok(self.policy_json())
+        write_json_atomic(&self.policy_file, &tools_json(&o.tools))?;
+        o.stamp = file_stamp(&self.policy_file);
+        Ok(tools_json(&o.tools))
     }
 
     // ------------------------------------------------------------------ rules

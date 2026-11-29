@@ -43,7 +43,10 @@ export interface HostCoreInit {
   root: string;
   /** Saved project rules, same JSON format as guard.ts (`{ "<root>": ["key", …] }`). */
   rulesFile: string;
-  /** Per-tool override table, `{ "<root>": { "tools": { "<tool>": "allow"|"ask"|"deny" } } }`. */
+  /**
+   * Global per-tool override table, same file and format as guard.ts `Policy`:
+   * `{ "tools": { "<tool>": "allow"|"ask"|"deny" } }`. Reloaded by the core when it changes on disk.
+   */
   policyFile: string;
   /** Directory for `<YYYY-MM-DD>.jsonl` audit logs; no audit when absent. */
   auditDir?: string;
