@@ -110,8 +110,8 @@ session (listed under the parent) and streams `subagent` events.
 | `plugins.marketplace` | – | `[{id, name, description, source, installed}]` |
 | `plugins.install` / `plugins.uninstall` / `plugins.setEnabled` | `{source}` (folder, `.piplug`, git URL, `bundled:<id>`) / `{id}` / `{id, enabled}` | `plugins.list` result |
 | `plugins.asset` | `{id, kind: "theme"|"panel", name}` | `{content}` (CSS or HTML of an enabled plugin) |
-| `import.scan` | – | `[{source:"claude-code"|"codex"|"opencode", path, cwd, title, modified, messages}]` |
-| `import.run` | `{items:[{source, path}], projectId?}` | `{imported:[{path, title}]}` |
+| `import.scan` | `{projectId?}` | `[{source:"claude-code"|"codex"|"opencode", path, cwd, title, modified, messages, imported, importedAs?, matchesProject}]` (project matches first) |
+| `import.run` | `{items:[{source, path}], projectId?, force?}` | `{imported:[{path, title, skipped?}], failed?}` (only sources a scan finds) |
 | `lan.status` / `lan.enable` / `lan.disable` / `lan.newCode` / `lan.revoke` | – / `{port?}` / – / – / `{id}` | `{enabled, urls, code, expiresAt, devices}` |
 
 ## Events
