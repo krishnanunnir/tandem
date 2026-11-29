@@ -334,6 +334,11 @@ body.resizing iframe { pointer-events: none; }
 .wp-tab .busy-dot { width: 6px; height: 6px; }
 .wp-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
 .wp-body > * { flex: none; }
+.wp-pane { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; }
+.wp-pane[hidden] { display: none; }
+.wp-pane > * { flex: none; }
+.wp-count { font-size: 10.5px; line-height: 16px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--bg-inset); color: var(--fg-muted); text-align: center; font-variant-numeric: tabular-nums; }
+.wp-tab:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }
 .wp-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; min-height: 40px; }
 .wp-empty { padding: 18px; color: var(--fg-faint); font-size: 13px; text-align: center; }
 .wp-empty.small { padding: 6px; font-size: 12px; }
