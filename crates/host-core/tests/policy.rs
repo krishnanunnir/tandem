@@ -296,3 +296,13 @@ fn audit_log_records_evaluations_without_contents() {
     assert_eq!(lines[1]["summary"]["action"], "ask");
     assert_eq!(lines[2]["summary"]["bytes"], 14);
 }
+
+#[test]
+fn sensitive_files_match_case_insensitively_and_with_either_separator() {
+    let t = tmp();
+    let c = core(&t);
+    assert_eq!(action(&c, "write", json!({"path": ".ENV.local"}), "acceptEdits"), "ask");
+    assert_eq!(action(&c, "edit", json!({"path": ".Git/config"}), "acceptEdits"), "ask");
+    assert_eq!(action(&c, "write", json!({"path": "certs\\server.PEM"}), "acceptEdits"), "ask");
+    assert_eq!(action(&c, "write", json!({"path": "src/app.ts"}), "acceptEdits"), "allow");
+}

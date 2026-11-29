@@ -105,7 +105,8 @@ fn sensitive() -> &'static [Regex] {
             r"(^|/)\.netrc$",
         ]
         .iter()
-        .map(|s| Regex::new(s).unwrap())
+        // Case-insensitive: Windows and macOS filesystems ignore case (`.ENV` is `.env`).
+        .map(|s| Regex::new(&format!("(?i){s}")).unwrap())
         .collect()
     })
 }
@@ -208,7 +209,8 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
     let sens: Vec<&PathBuf> = paths
         .iter()
         .filter(|p| {
-            let s = display(p);
+            // Windows paths use `\`; the patterns are written with `/`.
+            let s = display(p).replace('\\', "/");
             sensitive().iter().any(|rx| rx.is_match(&s))
         })
         .collect();

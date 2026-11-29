@@ -104,9 +104,46 @@ pub struct ExecSpec<'a> {
     pub env_allow: &'a HashSet<String>,
 }
 
+/// On Windows, run commands with Git Bash like pi does (pi's `bash` tool expects bash
+/// syntax). `HARNESS_SHELL` overrides; WSL's System32 `bash.exe` is skipped; `cmd` is the
+/// last resort.
+#[cfg(windows)]
+fn windows_bash() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if let Ok(p) = std::env::var("HARNESS_SHELL") {
+        if !p.is_empty() && Path::new(&p).exists() {
+            return Some(PathBuf::from(p));
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+        if let Ok(dir) = std::env::var(var) {
+            candidates.push(Path::new(&dir).join("Git").join("bin").join("bash.exe"));
+        }
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(Path::new(&local).join("Programs").join("Git").join("bin").join("bash.exe"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let lower = dir.to_string_lossy().to_lowercase();
+            if lower.contains("system32") || lower.contains("windowsapps") {
+                continue;
+            }
+            candidates.push(dir.join("bash.exe"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 fn shell(command: &str) -> Command {
     #[cfg(windows)]
     {
+        if let Some(bash) = windows_bash() {
+            let mut c = Command::new(bash);
+            c.arg("-c").arg(command);
+            return c;
+        }
         let mut c = Command::new("cmd");
         c.arg("/C").arg(command);
         c

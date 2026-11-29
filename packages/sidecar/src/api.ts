@@ -5,6 +5,8 @@
  * exactly the same contract. See docs/protocol.md.
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { MODES } from "./guard.ts";
 import type { Mode } from "./guard.ts";
@@ -27,6 +29,22 @@ const str = (v: unknown, name: string, max = 200_000): string => {
   if (v.length > max) throw new ApiError("bad_request", `${name} is too long`);
   return v;
 };
+/** Compare paths after resolving symlinks (macOS /var -> /private/var, Windows case). */
+export function samePath(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const ra = real(a);
+  const rb = real(b);
+  return process.platform === "win32" || process.platform === "darwin" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
 const optStr = (v: unknown, name: string, max = 200_000) => (v === undefined || v === null ? undefined : str(v, name, max));
 
 /** Resolve the Host a project-scoped call targets. */
@@ -112,13 +130,14 @@ const methods: Record<string, Handler> = {
     const h = await host(p, app);
     const name = str(p.name, "name", 500);
     const file = optStr(p.path, "path", 4096);
-    if (!file || file === h.state().sessionFile) {
+    if (!file || samePath(file, h.state().sessionFile)) {
       h.rename(name);
       return h.state();
     }
     // Rename a session that isn't open: append pi's session-info entry to its file.
-    if (!(await h.listSessions()).some((s: any) => s.path === file)) throw new ApiError("not_found", "unknown session");
-    SessionManager.open(file).appendSessionInfo(name.trim().slice(0, 120));
+    const known = (await h.listSessions()).find((s: any) => samePath(s.path, file));
+    if (!known) throw new ApiError("not_found", "unknown session");
+    SessionManager.open(known.path).appendSessionInfo(name.trim().slice(0, 120));
     h.emit({ t: "sessions_changed" });
     return h.state();
   },
@@ -127,9 +146,9 @@ const methods: Record<string, Handler> = {
   "session.flags": async (p, app) => {
     const h = await host(p, app);
     const file = str(p.path, "path", 4096);
-    const known = await h.listSessions();
-    if (!known.some((s: any) => s.path === file)) throw new ApiError("not_found", "unknown session");
-    h.setSessionFlags(file, { pinned: p.pinned, archived: p.archived });
+    const known = (await h.listSessions()).find((s: any) => samePath(s.path, file));
+    if (!known) throw new ApiError("not_found", "unknown session");
+    h.setSessionFlags(known.path, { pinned: p.pinned, archived: p.archived });
     return h.listSessions();
   },
   "files.search": async (p, app) => (await host(p, app)).files(optStr(p.query, "query", 500) ?? "", 40),

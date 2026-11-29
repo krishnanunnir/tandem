@@ -10,6 +10,11 @@ const base = fs.mkdtempSync(path.join(os.tmpdir(), "harness-feat-"));
 process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
 process.env.HARNESS_HOME = path.join(base, "harness");
 process.env.PI_OFFLINE = "1";
+// CI runners have no git identity; git.commit uses whatever the user's git config provides.
+process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Harness Test";
+process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "test@harness.invalid";
+// Don't fall back to ambient cloud credentials on the machine running the tests.
+for (const k of Object.keys(process.env)) if (/^(AWS_|AZURE_|GOOGLE_APPLICATION|ANTHROPIC_|OPENAI_)/.test(k)) delete process.env[k];
 
 const { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } = await import("@earendil-works/pi-ai");
 const { App } = await import("../src/app.ts");
@@ -185,7 +190,11 @@ test("LAN: pairing code exchanges for a device token; wrong codes lock out", asy
 });
 
 test("rename a session that is not open", async () => {
-  const app2 = await App.create({ offline: true, storeFile: path.join(base, "state2.json"), setupModels: () => ({ provider: "test", id: "m1" }) });
+  // Each App has its own model runtime: register the scripted model here too.
+  const app2 = await App.create({ offline: true, storeFile: path.join(base, "state2.json"), setupModels: (rt: any) => {
+    rt.registerNativeProvider(faux.provider);
+    return { provider: "test", id: "m1" };
+  } });
   const call2 = (method: string, params: any = {}) => dispatch(app2, method, params) as Promise<any>;
   try {
     const dir = path.join(base, "proj2");

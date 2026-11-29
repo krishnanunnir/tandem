@@ -23,7 +23,7 @@ test("read-only tools run inside the project, ask outside", () => {
   assert.equal(g.evaluate("ls", { path: "~" }).action, "ask");
 });
 
-test("symlinks that escape the project are treated as outside", () => {
+test("symlinks that escape the project are treated as outside", { skip: process.platform === "win32" && "symlinks need admin rights on Windows" }, () => {
   const t = tmp();
   fs.symlinkSync(t.dir, path.join(t.root, "escape"));
   const g = new Guard(t.root, t.rules);
@@ -147,4 +147,14 @@ test("per-tool policy overrides: deny wins, ask forces, allow keeps the safety f
   g.setMode("bypass");
   assert.equal(g.evaluate("edit", { path: "a" }).action, "allow");
   assert.deepEqual(new Policy(path.join(t.dir, "policy.json")).tools, { bash: "allow", read: "ask", edit: "deny", write: "allow" });
+});
+
+test("sensitive files are matched case-insensitively and with either separator", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  g.setMode("acceptEdits");
+  assert.equal(g.evaluate("write", { path: ".ENV.local" }).action, "ask");
+  assert.equal(g.evaluate("edit", { path: ".Git/config" }).action, "ask");
+  assert.equal(g.evaluate("write", { path: "certs\\server.PEM" }).action, "ask");
+  assert.equal(g.evaluate("write", { path: "src/app.ts" }).action, "allow");
 });

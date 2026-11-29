@@ -21,6 +21,7 @@ import { Guard, PLAN_PROMPT } from "./guard.ts";
 import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
+import { samePath } from "./api.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
@@ -496,10 +497,10 @@ export class Host {
   }
 
   async openSession(file: string) {
-    const known = await this.listSessions();
-    if (!known.some((s) => s.path === file)) throw new Error("unknown session");
+    const known = (await this.listSessions()).find((s: any) => samePath(s.path, file));
+    if (!known) throw new Error("unknown session");
     this.guard.cancelAll();
-    await this.runtime.switchSession(file);
+    await this.runtime.switchSession(known.path);
     this.guard.clearSession();
     await this.bind();
   }

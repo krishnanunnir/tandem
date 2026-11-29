@@ -57,15 +57,16 @@ export interface Verdict {
   rule?: Rule;
 }
 
+/** Matched case-insensitively against `/`-separated paths (Windows and macOS filesystems ignore case). */
 const SENSITIVE = [
-  /(^|\/)\.git(\/|$)/,
-  /(^|\/)\.env(\.|$)/,
-  /(^|\/)\.ssh(\/|$)/,
-  /(^|\/)(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/,
-  /\.(pem|key|p12|pfx)$/,
-  /(^|\/)\.npmrc$/,
-  /(^|\/)\.pypirc$/,
-  /(^|\/)\.netrc$/,
+  /(^|\/)\.git(\/|$)/i,
+  /(^|\/)\.env(\.|$)/i,
+  /(^|\/)\.ssh(\/|$)/i,
+  /(^|\/)(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$/i,
+  /\.(pem|key|p12|pfx)$/i,
+  /(^|\/)\.npmrc$/i,
+  /(^|\/)\.pypirc$/i,
+  /(^|\/)\.netrc$/i,
 ];
 
 const DANGEROUS_BASH: [RegExp, string][] = [
@@ -275,7 +276,10 @@ export class Guard {
   private evaluateBase(toolName: string, input: Record<string, unknown>): Verdict {
     const paths = toolPaths(input).map((p) => realResolve(this.cwd, p));
     const outside = paths.filter((p) => !isInside(this.root, p));
-    const sensitive = paths.filter((p) => SENSITIVE.some((rx) => rx.test(p)));
+    const sensitive = paths.filter((p) => {
+      const slashed = p.replaceAll("\\", "/");
+      return SENSITIVE.some((rx) => rx.test(slashed));
+    });
 
     if (READ_ONLY_TOOLS.has(toolName)) {
       if (!outside.length) return { action: "allow", reason: "read-only inside the project" };
