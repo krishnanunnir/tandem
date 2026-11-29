@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness</title>
+<style>
+  :root { --bg:#111418; --fg:#e8ecf1; --muted:#8a94a3; --accent:#4da3ff; --panel:#1a2029; --ok:#39c26d; --err:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 system-ui, sans-serif; }
+  header { padding:10px 16px; border-bottom:1px solid #232b36; display:flex; gap:10px; align-items:baseline; }
+  header h1 { font-size:15px; margin:0; }
+  header .meta { color:var(--muted); font-size:12px; }
+  main { max-width:880px; margin:0 auto; padding:16px; }
+  .msg { margin:10px 0; padding:10px 12px; border-radius:8px; white-space:pre-wrap; word-wrap:break-word; }
+  .user { background:#20304a; }
+  .assistant { background:var(--panel); }
+  .tool { border-left:3px solid var(--accent); background:#161c24; color:var(--muted); font-size:12px; }
+  .tool.out { border-color:var(--ok); max-height:200px; overflow:auto; }
+  .tool.fail { border-color:var(--err); }
+  .approval { background:#3a3216; border:1px solid #6b5a1e; }
+  .approval button { margin-right:8px; }
+  button { background:var(--accent); color:#04121f; border:0; border-radius:6px; padding:6px 14px; font-weight:600; cursor:pointer; }
+  button.secondary { background:#2a3441; color:var(--fg); }
+  .error { color:var(--err); }
+  form { display:flex; gap:8px; position:sticky; bottom:0; background:var(--bg); padding:12px 0; }
+  input { flex:1; background:#0d1117; color:var(--fg); border:1px solid #2a3441; border-radius:8px; padding:10px 12px; font:inherit; }
+  code { background:#0d1117; padding:1px 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header><h1>Harness</h1><span class="meta" id="status">connecting…</span></header>
+<main>
+  <div id="chat"></div>
+  <form id="f"><input id="q" placeholder="Ask Harness to do something… (Shift+Enter for newline)" autocomplete="off"><button>Send</button></form>
+</main>
+<script>
+const chat = document.getElementById('chat');
+let cursor = 0, busy = false;
+const nodes = new Map();
+
+function add(kind, html) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + kind;
+  div.innerHTML = html;
+  chat.appendChild(div);
+  return div;
+}
+const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+function render(e) {
+  if (e.type === 'user') add('user', esc(e.text));
+  else if (e.type === 'assistant') add('assistant', esc(e.text));
+  else if (e.type === 'tool_start')
+    nodes.set(e.id, add('tool', `<b>${esc(e.name)}</b> ${esc(JSON.stringify(e.arguments))}`));
+  else if (e.type === 'tool_end') {
+    const el = nodes.get(e.id);
+    if (el) { el.className = 'msg tool out' + (e.ok ? '' : ' fail');
+      el.innerHTML = `<b>${esc(e.name)}</b> ${e.ok ? '✓' : '✗'} (${e.duration_ms}ms)\n${esc(e.output)}`; }
+  }
+  else if (e.type === 'tool_denied') add('tool fail', 'denied');
+  else if (e.type === 'approval_request') {
+    const el = add('approval', `<b>${esc(e.name)}</b> needs approval: ${esc(e.detail)}
+      <p><button data-allow="1">Allow</button><button class="secondary" data-allow="0">Deny</button></p>`);
+    el.querySelectorAll('button').forEach(b => b.onclick = () => {
+      fetch('/api/approve', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({id: e.id, allow: b.dataset.allow === '1'})});
+      el.remove();
+    });
+  }
+  else if (e.type === 'error') add('assistant error', esc(e.text));
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/events?since=' + cursor);
+    const d = await r.json();
+    for (const e of d.events) render(e);
+    cursor = d.total;
+    busy = !d.events.length || d.events[d.events.length - 1].type !== 'idle';
+    document.getElementById('status').textContent =
+      busy ? 'working…' : 'ready (polling 1s)';
+  } catch { document.getElementById('status').textContent = 'disconnected'; }
+  setTimeout(poll, busy ? 1000 : 1500);
+}
+
+document.getElementById('f').onsubmit = async ev => {
+  ev.preventDefault();
+  const q = document.getElementById('q');
+  if (!q.value.trim()) return;
+  await fetch('/api/message', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({text: q.value})});
+  q.value = '';
+};
+fetch('/api/status').then(r => r.json()).then(s =>
+  document.getElementById('status').textContent = `${s.provider}/${s.model} in ${s.cwd}`);
+poll();
+</script>
+</body>
+</html>
