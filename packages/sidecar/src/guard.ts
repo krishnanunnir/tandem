@@ -131,6 +131,31 @@ export function bashWarning(command: string): string | undefined {
   return undefined;
 }
 
+export type ToolAction = "allow" | "ask" | "deny";
+
+/** Global per-tool overrides (Settings → Permissions), shared by all projects. */
+export class Policy {
+  file: string;
+  tools: Record<string, ToolAction> = {};
+  constructor(file: string) {
+    this.file = file;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+      for (const [k, v] of Object.entries(raw?.tools ?? {})) if (v === "allow" || v === "ask" || v === "deny") this.tools[k] = v;
+    } catch {
+      /* none yet */
+    }
+  }
+  set(tool: string, action: ToolAction | null) {
+    if (action) this.tools[tool] = action;
+    else delete this.tools[tool];
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = this.file + "." + process.pid + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify({ tools: this.tools }, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+}
+
 export class Guard {
   cwd: string;
   root: string;
@@ -142,8 +167,10 @@ export class Guard {
   onResolved: (id: string, d: Decision) => void = () => {};
   onModeChange: (mode: Mode) => void = () => {};
   private rulesFile: string;
+  policy?: Policy;
 
-  constructor(cwd: string, rulesFile: string) {
+  constructor(cwd: string, rulesFile: string, policy?: Policy) {
+    this.policy = policy;
     this.cwd = cwd;
     this.root = realResolve(cwd, ".");
     this.rulesFile = rulesFile;
@@ -192,10 +219,26 @@ export class Guard {
     return this.sessionRules.has(key) || this.projectRules.has(key);
   }
 
-  /** Pure policy: what should happen to this call right now? */
+  /**
+   * Pure policy: what should happen to this call right now?
+   * Per-tool overrides apply in every mode except bypass: "deny" always wins,
+   * "ask" forces a prompt, and "allow" never lifts the safety floor (outside the
+   * project, sensitive files, dangerous commands).
+   */
   evaluate(toolName: string, input: Record<string, unknown>): Verdict {
     if (this.mode === "bypass") return { action: "allow", reason: "bypass mode" };
+    const base = this.evaluateBase(toolName, input);
+    const override = this.policy?.tools[toolName];
+    if (!override || base.action === "deny") return override === "deny" ? { action: "deny", reason: `The ${toolName} tool is disabled in Harness settings.` } : base;
+    if (override === "deny") return { action: "deny", reason: `The ${toolName} tool is disabled in Harness settings.` };
+    if (override === "ask" && base.action === "allow") return { action: "ask", reason: `Settings require approval for ${toolName}` };
+    if (override === "allow" && base.action === "ask" && !base.warning && !/outside the project|sensitive/i.test(base.reason)) {
+      return { action: "allow", reason: `${toolName} allowed in settings` };
+    }
+    return base;
+  }
 
+  private evaluateBase(toolName: string, input: Record<string, unknown>): Verdict {
     const paths = toolPaths(input).map((p) => realResolve(this.cwd, p));
     const outside = paths.filter((p) => !isInside(this.root, p));
     const sensitive = paths.filter((p) => SENSITIVE.some((rx) => rx.test(p)));

@@ -18,6 +18,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
 import { Guard, PLAN_PROMPT } from "./guard.ts";
+import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
 
@@ -60,6 +61,20 @@ export interface HostOptions {
   id?: string;
   /** App store for session flags (pinned / archived). */
   store?: Store;
+  /** Feature modules (MCP, plugins, subagents, goal mode, sandboxed tools…). */
+  features?: HostFeatures;
+  /** Global per-tool permission overrides. */
+  policy?: Policy;
+}
+
+export interface HostFeatures {
+  extensionFactories?: (host: Host) => any[];
+  customTools?: (host: Host) => any[];
+  /** Replacement definitions for pi's built-in tools (e.g. routed through the Rust core). */
+  toolOverrides?: (host: Host) => any[] | undefined;
+  resources?: (host: Host) => { skills?: string[]; prompts?: string[]; extensions?: string[]; themes?: string[]; defaultTools?: string[] };
+  /** Extra fields merged into State. */
+  state?: (host: Host) => Record<string, unknown>;
 }
 
 export type WireEvent = Record<string, unknown> & { t: string };
@@ -159,7 +174,7 @@ export class Host {
     this.cwd = path.resolve(opts.cwd);
     this.id = opts.id ?? "default";
     this.agentDir = opts.agentDir ?? getAgentDir();
-    this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"));
+    this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"), opts.policy);
     this.trusted = !!opts.trustProject || this.savedTrust().includes(this.guard.root);
     this.trustNeeded = projectResources(this.cwd).length > 0;
     this.guard.onRequest = (req) => this.emit({ t: "approval", req: this.wireApproval(req) });
@@ -194,12 +209,18 @@ export class Host {
     const modelRuntime = this.modelRuntime;
 
     const factory = async ({ cwd, sessionManager, sessionStartEvent }: any) => {
+      const features = host.opts.features;
+      const res = features?.resources?.(host) ?? {};
       const services = await createAgentSessionServices({
         cwd,
         agentDir,
         modelRuntime,
         resourceLoaderOptions: {
-          extensionFactories: [{
+          additionalSkillPaths: res.skills,
+          additionalPromptTemplatePaths: res.prompts,
+          additionalExtensionPaths: res.extensions,
+          additionalThemePaths: res.themes,
+          extensionFactories: [...(features?.extensionFactories?.(host) ?? []), {
             name: "harness",
             hidden: true,
             factory: (pi: any) => {
@@ -214,7 +235,15 @@ export class Host {
       } as any);
       let model: any;
       if (preferred) model = modelRuntime.getModel(preferred.provider, preferred.id);
-      const created = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, tools: DEFAULT_TOOLS, ...(model ? { model } : {}) });
+      const tools = features?.toolOverrides?.(host);
+      const created = await createAgentSessionFromServices({
+        services,
+        sessionManager,
+        sessionStartEvent,
+        ...(tools ? { noTools: "builtin" as const } : {}),
+        customTools: [...(tools ?? []), ...(features?.customTools?.(host) ?? [])],
+        ...(model ? { model } : {}),
+      });
       return { ...created, services, diagnostics: services.diagnostics };
     };
 
@@ -230,6 +259,10 @@ export class Host {
     this.unsubscribe?.();
     const s = this.session;
     await s.bindExtensions({});
+    // Keep the user's active tools and add pi's read-only search tools plus feature tools.
+    const all = new Set(s.getAllTools().map((t: any) => t.name));
+    const want = new Set([...s.getActiveToolNames(), ...DEFAULT_TOOLS, ...(this.opts.features?.resources?.(this).defaultTools ?? [])]);
+    s.setActiveToolsByName([...want].filter((n) => all.has(n)));
     this.liveId = null;
     this.running = s.isStreaming;
     this.unsubscribe = s.subscribe((ev: any) => this.onPiEvent(ev));
@@ -243,7 +276,7 @@ export class Host {
     return () => this.listeners.delete(fn);
   }
 
-  private emit(ev: WireEvent) {
+  emit(ev: WireEvent) {
     for (const fn of this.listeners) {
       try {
         fn(ev);
@@ -373,6 +406,8 @@ export class Host {
       tools: s.getActiveToolNames(),
       autoCompaction: s.autoCompactionEnabled,
       modelError: this.modelRuntime.getError() ?? null,
+      interrupted: this.interrupted(),
+      ...(this.opts.features?.state?.(this) ?? {}),
     };
   }
 
@@ -464,6 +499,27 @@ export class Host {
     if (!model) throw new Error(`unknown model ${provider}/${id}`);
     await this.session.setModel(model as any);
     this.emit({ t: "state", state: this.state() });
+  }
+
+  /** True when the session ended mid-task (no reply, unfinished tool calls, error or abort). */
+  interrupted(): boolean {
+    if (this.running || this.session.isStreaming) return false;
+    const msgs = this.session.messages as any[];
+    const last = msgs[msgs.length - 1];
+    if (!last) return false;
+    if (last.role === "user" || last.role === "toolResult") return true;
+    if (last.role === "assistant") return last.stopReason === "aborted" || last.stopReason === "error" || last.stopReason === "toolUse";
+    return false;
+  }
+
+  async resume() {
+    if (!this.interrupted()) return "nothing to resume";
+    return this.prompt("Continue where you left off. If the previous step failed or was interrupted, retry it or explain what is blocking you.");
+  }
+
+  /** The text of the most recent assistant reply (used for saving plans). */
+  lastAssistantText(): string {
+    return this.session.getLastAssistantText() ?? "";
   }
 
   pushState() {

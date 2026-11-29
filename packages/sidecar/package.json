@@ -4,8 +4,12 @@
   "description": "Harness pi agent sidecar: runtime, permissions bridge, sessions, projects, HTTP/SSE and stdio RPC",
   "type": "module",
   "license": "MIT",
-  "bin": { "harness": "./bin/harness.js" },
-  "engines": { "node": ">=22.19.0" },
+  "bin": {
+    "harness": "./bin/harness.js"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "demo": "node src/main.ts --demo",
@@ -13,6 +17,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0"
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "typebox": "1.3.27"
   }
 }

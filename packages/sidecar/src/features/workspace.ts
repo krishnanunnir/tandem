@@ -1,0 +1,220 @@
+/**
+ * Workspace methods behind the Work Panel: git review (status, diff, stage,
+ * revert, commit), worktrees, file browsing, saved plans, session resume and
+ * the per-tool permission policy.
+ */
+
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { ApiError, registerMethod } from "../api.ts";
+import type { Params } from "../api.ts";
+import type { App } from "../app.ts";
+import { isInside, realResolve } from "../guard.ts";
+import type { Host } from "../host.ts";
+
+const host = (p: Params, app: App): Promise<Host> => app.host(typeof p.projectId === "string" ? p.projectId : undefined);
+
+function run(cwd: string, cmd: string, args: string[], input?: string): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const child = execFile(cmd, args, { cwd, timeout: 20_000, maxBuffer: 32 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (err: any, out, errOut) => {
+      resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(out), err: String(errOut) });
+    });
+    if (input !== undefined) child.stdin?.end(input);
+  });
+}
+
+async function git(cwd: string, args: string[]) {
+  const r = await run(cwd, "git", args);
+  if (r.code !== 0) throw new ApiError("git", (r.err || r.out).trim() || `git ${args[0]} failed`);
+  return r.out;
+}
+
+/** Resolve a user-supplied path, refusing anything outside the project. */
+function inside(h: Host, rel: unknown): string {
+  if (typeof rel !== "string" || !rel || rel.length > 4096) throw new ApiError("bad_request", "path required");
+  const abs = realResolve(h.cwd, rel);
+  if (!isInside(h.guard.root, abs)) throw new ApiError("forbidden", "path is outside the project");
+  return abs;
+}
+
+function paths(h: Host, list: unknown): string[] {
+  if (!Array.isArray(list) || !list.length || list.length > 2000) throw new ApiError("bad_request", "paths required");
+  return list.map((p) => path.relative(h.guard.root, inside(h, p)) || ".");
+}
+
+export async function gitStatus(cwd: string) {
+  const isRepo = (await run(cwd, "git", ["rev-parse", "--is-inside-work-tree"])).out.trim() === "true";
+  if (!isRepo) return { repo: false, branch: "", ahead: 0, behind: 0, files: [] };
+  const out = await git(cwd, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]);
+  let branch = "";
+  let ahead = 0;
+  let behind = 0;
+  const files: { path: string; index: string; worktree: string; added?: number; removed?: number; orig?: string }[] = [];
+  const parts = out.split("\0");
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i];
+    if (!line) continue;
+    if (line.startsWith("# branch.head ")) branch = line.slice(14);
+    else if (line.startsWith("# branch.ab ")) {
+      const m = /\+(\d+) -(\d+)/.exec(line);
+      if (m) (ahead = +m[1]), (behind = +m[2]);
+    } else if (line[0] === "1") {
+      const f = line.split(" ");
+      files.push({ path: f.slice(8).join(" "), index: f[1][0], worktree: f[1][1] });
+    } else if (line[0] === "2") {
+      const f = line.split(" ");
+      files.push({ path: f.slice(9).join(" "), index: f[1][0], worktree: f[1][1], orig: parts[++i] });
+    } else if (line[0] === "u") {
+      const f = line.split(" ");
+      files.push({ path: f.slice(10).join(" "), index: "U", worktree: "U" });
+    } else if (line[0] === "?") files.push({ path: line.slice(2), index: "?", worktree: "?" });
+  }
+  // Line counts for the change list (cheap: two numstat calls).
+  const counts = new Map<string, [number, number]>();
+  for (const args of [["diff", "--numstat", "-z"], ["diff", "--cached", "--numstat", "-z"]]) {
+    const r = await run(cwd, "git", args);
+    for (const rec of r.out.split("\0")) {
+      const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(rec);
+      if (!m) continue;
+      const prev = counts.get(m[3]) ?? [0, 0];
+      counts.set(m[3], [prev[0] + (m[1] === "-" ? 0 : +m[1]), prev[1] + (m[2] === "-" ? 0 : +m[2])]);
+    }
+  }
+  for (const f of files) {
+    const c = counts.get(f.path);
+    if (c) (f.added = c[0]), (f.removed = c[1]);
+    else if (f.index === "?") {
+      try {
+        const st = fs.statSync(path.join(cwd, f.path));
+        if (st.size < 2_000_000) f.added = fs.readFileSync(path.join(cwd, f.path), "utf8").split("\n").length;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { repo: true, branch, ahead, behind, files };
+}
+
+const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", ".next", "dist", "build", "target", ".cache"]);
+
+export function registerWorkspace() {
+  registerMethod("git.status", async (p, app) => gitStatus((await host(p, app)).cwd));
+  registerMethod("git.diff", async (p, app) => {
+    const h = await host(p, app);
+    const file = path.relative(h.guard.root, inside(h, p.path));
+    const tracked = (await run(h.cwd, "git", ["ls-files", "--error-unmatch", "--", file])).code === 0;
+    let patch: string;
+    if (!tracked) patch = (await run(h.cwd, "git", ["diff", "--no-index", "--", "/dev/null", file])).out;
+    else patch = await git(h.cwd, ["diff", ...(p.staged ? ["--cached"] : []), "--", file]);
+    return { patch: patch.length > 2_000_000 ? patch.slice(0, 2_000_000) + "\n… [diff truncated]" : patch, tracked };
+  });
+  registerMethod("git.stage", async (p, app) => {
+    const h = await host(p, app);
+    await git(h.cwd, ["add", "--", ...paths(h, p.paths)]);
+    return gitStatus(h.cwd);
+  });
+  registerMethod("git.unstage", async (p, app) => {
+    const h = await host(p, app);
+    await git(h.cwd, ["restore", "--staged", "--", ...paths(h, p.paths)]);
+    return gitStatus(h.cwd);
+  });
+  registerMethod("git.revert", async (p, app) => {
+    const h = await host(p, app);
+    const list = paths(h, p.paths);
+    const status = await gitStatus(h.cwd);
+    const untracked = list.filter((f) => status.files.some((x) => x.path === f && x.index === "?"));
+    const tracked = list.filter((f) => !untracked.includes(f));
+    if (tracked.length) await git(h.cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...tracked]);
+    for (const f of untracked) fs.rmSync(inside(h, f), { force: true });
+    return gitStatus(h.cwd);
+  });
+  registerMethod("git.commit", async (p, app) => {
+    const h = await host(p, app);
+    const message = typeof p.message === "string" ? p.message.trim() : "";
+    if (!message) throw new ApiError("bad_request", "commit message required");
+    const r = await run(h.cwd, "git", ["commit", "-F", "-"], message);
+    if (r.code !== 0) throw new ApiError("git", (r.err || r.out).trim());
+    return gitStatus(h.cwd);
+  });
+  registerMethod("git.worktrees", async (p, app) => {
+    const h = await host(p, app);
+    const out = (await run(h.cwd, "git", ["worktree", "list", "--porcelain"])).out;
+    return out.split("\n\n").filter(Boolean).map((block) => {
+      const wt = /^worktree (.*)$/m.exec(block)?.[1] ?? "";
+      const br = /^branch refs\/heads\/(.*)$/m.exec(block)?.[1] ?? (/^detached$/m.test(block) ? "(detached)" : "");
+      return { path: wt, branch: br, current: path.resolve(wt) === path.resolve(h.cwd) };
+    });
+  });
+  registerMethod("git.worktree.create", async (p, app) => {
+    const h = await host(p, app);
+    const name = typeof p.name === "string" ? p.name.trim() : "";
+    if (!/^[\w.-]{1,60}$/.test(name)) throw new ApiError("bad_request", "name: letters, digits, . _ - only");
+    const top = (await git(h.cwd, ["rev-parse", "--show-toplevel"])).trim();
+    const dir = path.join(path.dirname(top), `${path.basename(top)}-${name}`);
+    if (fs.existsSync(dir)) throw new ApiError("exists", `${dir} already exists`);
+    await git(top, ["worktree", "add", "-b", `harness/${name}`, dir]);
+    return app.openProject(dir);
+  });
+
+  registerMethod("files.list", async (p, app) => {
+    const h = await host(p, app);
+    const dir = p.dir ? inside(h, p.dir) : h.guard.root;
+    const entries = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
+      .map((e) => ({ name: e.name, path: path.relative(h.guard.root, path.join(dir, e.name)), dir: e.isDirectory() }))
+      .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    return entries.slice(0, 2000);
+  });
+  registerMethod("files.read", async (p, app) => {
+    const h = await host(p, app);
+    const file = inside(h, p.path);
+    const st = fs.statSync(file);
+    if (!st.isFile()) throw new ApiError("bad_request", "not a file");
+    const max = 512 * 1024;
+    const fd = fs.openSync(file, "r");
+    const buf = Buffer.alloc(Math.min(st.size, max));
+    fs.readSync(fd, buf, 0, buf.length, 0);
+    fs.closeSync(fd);
+    const binary = buf.subarray(0, 8000).includes(0);
+    return { text: binary ? "" : buf.toString("utf8"), truncated: st.size > max, binary, size: st.size };
+  });
+
+  registerMethod("plan.save", async (p, app) => {
+    const h = await host(p, app);
+    const markdown = typeof p.markdown === "string" && p.markdown.trim() ? p.markdown : h.lastAssistantText();
+    if (!markdown.trim()) throw new ApiError("bad_request", "nothing to save");
+    const title = (typeof p.title === "string" && p.title.trim()) || /^#+\s*(.+)$/m.exec(markdown)?.[1] || "plan";
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "plan";
+    const dir = path.join(h.cwd, ".pi", "plan");
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
+    const file = path.join(dir, `${stamp}-${slug}.md`);
+    fs.writeFileSync(file, markdown.endsWith("\n") ? markdown : markdown + "\n");
+    return { path: path.relative(h.cwd, file) };
+  });
+  registerMethod("plan.list", async (p, app) => {
+    const h = await host(p, app);
+    const dir = path.join(h.cwd, ".pi", "plan");
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir)
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => {
+        const full = path.join(dir, f);
+        const text = fs.readFileSync(full, "utf8");
+        return { path: path.relative(h.cwd, full), title: /^#+\s*(.+)$/m.exec(text)?.[1] ?? f.replace(/\.md$/, ""), modified: fs.statSync(full).mtimeMs, markdown: text };
+      })
+      .sort((a, b) => b.modified - a.modified);
+  });
+
+  registerMethod("session.resume", async (p, app) => ({ status: await (await host(p, app)).resume() }));
+
+  registerMethod("policy.get", (_p, app) => ({ tools: app.policy.tools }));
+  registerMethod("policy.set", (p, app) => {
+    const tool = typeof p.tool === "string" ? p.tool.trim() : "";
+    if (!/^[\w.:-]{1,100}$/.test(tool)) throw new ApiError("bad_request", "invalid tool name");
+    if (![null, undefined, "allow", "ask", "deny"].includes(p.action)) throw new ApiError("bad_request", "action must be allow, ask, deny or null");
+    app.policy.set(tool, p.action ?? null);
+    return { tools: app.policy.tools };
+  });
+}

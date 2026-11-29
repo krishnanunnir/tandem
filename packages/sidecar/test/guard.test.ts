@@ -128,3 +128,23 @@ test("'auto-accept edits for this session' switches to acceptEdits", async () =>
   await g.check("c1", "edit", { path: "a.ts" });
   assert.equal(g.mode, "acceptEdits");
 });
+
+test("per-tool policy overrides: deny wins, ask forces, allow keeps the safety floor", async () => {
+  const { Policy } = await import("../src/guard.ts");
+  const t = tmp();
+  const policy = new Policy(path.join(t.dir, "policy.json"));
+  const g = new Guard(t.root, t.rules, policy);
+  policy.set("bash", "allow");
+  assert.equal(g.evaluate("bash", { command: "npm test" }).action, "allow");
+  assert.equal(g.evaluate("bash", { command: "sudo rm -rf /" }).action, "ask"); // dangerous stays ask
+  policy.set("read", "ask");
+  assert.equal(g.evaluate("read", { path: "a" }).action, "ask");
+  policy.set("edit", "deny");
+  g.setMode("acceptEdits");
+  assert.equal(g.evaluate("edit", { path: "a" }).action, "deny");
+  policy.set("write", "allow");
+  assert.equal(g.evaluate("write", { path: "../x" }).action, "ask"); // outside stays ask
+  g.setMode("bypass");
+  assert.equal(g.evaluate("edit", { path: "a" }).action, "allow");
+  assert.deepEqual(new Policy(path.join(t.dir, "policy.json")).tools, { bash: "allow", read: "ask", edit: "deny", write: "allow" });
+});

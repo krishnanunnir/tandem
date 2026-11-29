@@ -9,8 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { Policy } from "./guard.ts";
 import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
+import type { HostFeatures } from "./host.ts";
 import type { WireEvent } from "./host.ts";
+import { installFeatures } from "./features/index.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
 
@@ -38,7 +41,10 @@ export function projectId(dir: string): string {
 export class App {
   readonly agentDir: string;
   readonly store: Store;
+  readonly policy: Policy;
   modelRuntime!: ModelRuntime;
+  /** Feature modules contribute pi extensions, tools, resources and state (see features/index.ts). */
+  features: HostFeatures = {};
   private opts: AppOptions;
   private hosts = new Map<string, Promise<Host>>();
   private listeners = new Set<(ev: WireEvent) => void>();
@@ -48,10 +54,12 @@ export class App {
     this.opts = opts;
     this.agentDir = opts.agentDir ?? getAgentDir();
     this.store = new Store(opts.storeFile ?? path.join(HARNESS_DIR, "state.json"));
+    this.policy = new Policy(path.join(path.dirname(this.store.file), "policy.json"));
   }
 
   static async create(opts: AppOptions = {}) {
     const app = new App(opts);
+    installFeatures(app);
     app.modelRuntime = await createModelRuntime(app.agentDir, !opts.offline);
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
     return app;
@@ -135,6 +143,8 @@ export class App {
         modelRuntime: this.modelRuntime,
         setupModels: () => this.defaultModel,
         store: this.store,
+        policy: this.policy,
+        features: this.features,
       } as any).then((host) => {
         host.subscribe((ev) => this.emit({ ...ev, p: rec!.id }));
         return host;
