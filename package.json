@@ -6,14 +6,21 @@
   "license": "MIT",
   "workspaces": [
     "packages/sidecar",
-    "apps/desktop"
+    "apps/desktop",
+    "apps/web"
   ],
   "scripts": {
     "start": "npm -w @harness/sidecar run start --",
     "demo": "npm -w @harness/sidecar run demo --",
-    "test": "npm -w @harness/sidecar test",
+    "test": "npm -w @harness/sidecar test && npm -w @harness/desktop test",
     "build:desktop": "npm -w @harness/desktop run build",
-    "desktop": "npm -w @harness/desktop run start --"
+    "desktop": "npm -w @harness/desktop run start --",
+    "build:web": "npm -w @harness/web run build",
+    "dev:web": "npm -w @harness/web run dev",
+    "build": "npm run build:web && npm run build:core && npm run build:desktop",
+    "build:core": "cargo build -p host-core --release"
   },
-  "engines": { "node": ">=22.19.0" }
+  "engines": {
+    "node": ">=22.19.0"
+  }
 }

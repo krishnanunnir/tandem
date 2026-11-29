@@ -5,3 +5,4 @@ node_modules/
 target/
 apps/desktop/dist/
 apps/desktop/release/
+apps/web/dist/

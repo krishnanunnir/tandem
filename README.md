@@ -64,13 +64,13 @@ Add an API key in **Settings → Models & keys**, or set `ANTHROPIC_API_KEY`,
 ## Architecture
 
 ```
-Browser UI (web/index.html: one file, vanilla JS, no framework)
+Renderer (apps/web: Vite + React 19, no UI/state libraries; falls back to apps/legacy-web if not built)
    ⇅  SSE event stream + JSON commands (127.0.0.1 only, per-launch token)
 Node server (src/server.ts) ── Host (src/host.ts) ── pi SDK: AgentSession, tools, sessions, models
                                    └── Guard (src/guard.ts): pi `tool_call` hook → allow / ask / deny
 ```
 
-- **One process, no build step.** Node runs the TypeScript sources directly. The only runtime dependencies are pi's packages.
+- **One process.** Node runs the sidecar TypeScript sources directly (no build step); only the renderer is built, once, with `npm run build:web`. The only runtime dependencies are pi's packages and React.
 - **Fast.** Token deltas are batched to one network write per frame and painted once per
   animation frame; the page is static and opens instantly.
 - **Locked to this machine.** The server binds to `127.0.0.1`, rejects foreign `Host` headers
@@ -81,7 +81,8 @@ Node server (src/server.ts) ── Host (src/host.ts) ── pi SDK: AgentSessio
 
 ```bash
 npm test          # node:test, using pi's scripted fake model, no network or API key needed
-HARNESS_DEV=1 npm run demo   # reload web/index.html on every page load
+npm run build:web            # build apps/web/dist (served automatically by the sidecar)
+npm run dev:web              # Vite dev server, proxies /api to a running sidecar (HARNESS_URL)
 ```
 
 | Path | What |
@@ -91,4 +92,5 @@ HARNESS_DEV=1 npm run demo   # reload web/index.html on every page load
 | `src/server.ts` | HTTP + SSE server and its safety checks |
 | `src/demo.ts` | Offline scripted demo model |
 | `src/main.ts` | CLI |
-| `web/index.html` | The whole UI |
+| `apps/web` | React renderer: transport, event store, transcript, work panel, settings |
+| `apps/legacy-web/index.html` | Previous single-file UI (fallback) |

@@ -1,0 +1,172 @@
+/** A small, safe markdown renderer (escape first, then structure) + code highlighting. */
+
+import { esc } from "./util";
+import { iconHtml } from "./icons";
+
+const KW = new Set(
+  (
+    "if else elif for while do return function def class const let var import from export default new try catch except finally " +
+    "raise throw async await yield with as in of is not and or None null undefined true false True False self this lambda pass break continue " +
+    "switch case static public private protected interface type enum struct fn impl use mod pub mut match package func go defer select chan"
+  ).split(" "),
+);
+const HASH_COMMENT = new Set(["py", "python", "sh", "bash", "shell", "zsh", "yaml", "yml", "toml", "rb", "ruby", "r", "perl", "dockerfile", "makefile", "conf", "ini"]);
+const EXT_LANG: Record<string, string> = {
+  ts: "ts", tsx: "ts", js: "js", jsx: "js", mjs: "js", cjs: "js", py: "py", rs: "rust", go: "go", sh: "sh", bash: "sh", zsh: "sh",
+  yml: "yaml", yaml: "yaml", toml: "toml", rb: "rb", json: "json", css: "css", html: "html", c: "c", h: "c", cpp: "cpp", java: "java",
+  kt: "kotlin", swift: "swift", md: "md", txt: "text",
+};
+
+export function langForPath(path: string) {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  if (/(^|\/)(Dockerfile|Makefile)$/i.test(path)) return "sh";
+  return EXT_LANG[ext] ?? "";
+}
+
+export function highlight(code: string, lang?: string) {
+  lang = (lang || "").toLowerCase();
+  if (["", "text", "txt", "plain", "diff", "md", "markdown"].includes(lang)) return esc(code);
+  if (code.length > 200_000) return esc(code);
+  const hash = HASH_COMMENT.has(lang);
+  const rx = new RegExp(
+    (hash ? "(#.*$)" : "(\\/\\/.*$|\\/\\*[\\s\\S]*?\\*\\/|<!--[\\s\\S]*?-->)") +
+      "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)" +
+      "|\\b(\\d+(?:\\.\\d+)?)\\b" +
+      "|\\b([A-Za-z_][\\w]*)(?=\\s*\\()" +
+      "|\\b([A-Za-z_]\\w*)\\b",
+    "gm",
+  );
+  let out = "";
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(code))) {
+    out += esc(code.slice(last, m.index));
+    if (m[1]) out += `<span class="tk-com">${esc(m[1])}</span>`;
+    else if (m[2]) out += `<span class="tk-str">${esc(m[2])}</span>`;
+    else if (m[3]) out += `<span class="tk-num">${esc(m[3])}</span>`;
+    else if (m[4]) out += KW.has(m[4]) ? `<span class="tk-kw">${esc(m[4])}</span>` : `<span class="tk-fn">${esc(m[4])}</span>`;
+    else if (m[5]) out += KW.has(m[5]) ? `<span class="tk-kw">${esc(m[5])}</span>` : esc(m[5]);
+    last = rx.lastIndex;
+    if (m[0].length === 0) rx.lastIndex++;
+  }
+  return out + esc(code.slice(last));
+}
+
+function inline(text: string) {
+  const codes: string[] = [];
+  let s = text.replace(/`([^`\n]+)`/g, (_, c) => {
+    codes.push(c);
+    return `\u0000${codes.length - 1}\u0000`;
+  });
+  s = esc(s);
+  s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|\/|#)[^\s)]*)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  s = s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+}
+
+const COPY = iconHtml("copy");
+export function codeBlockHtml(code: string, lang: string) {
+  return (
+    `<div class="codeblock"><div class="cb-head"><span>${esc(lang || "code")}</span>` +
+    `<button class="copy-btn" data-copy-code>${COPY}Copy</button></div>` +
+    `<pre><code>${highlight(code, lang)}</code></pre></div>`
+  );
+}
+
+export function markdown(src: string): string {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  let html = "";
+  let i = 0;
+  const isBlockStart = (l: string) => /^(```|~~~|#{1,6}\s|>\s?|\s*([-*+]|\d+[.)])\s+|\s*(---|\*\*\*|___)\s*$|\|)/.test(l);
+  while (i < lines.length) {
+    const line = lines[i];
+    let m: RegExpMatchArray | null;
+    if ((m = line.match(/^\s*(```|~~~)\s*([\w+#.-]*)/))) {
+      const fence = m[1];
+      const lang = m[2];
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
+      i++;
+      html += codeBlockHtml(buf.join("\n"), lang);
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
+      const n = Math.min(m[1].length, 4);
+      html += `<h${n}>${inline(m[2])}</h${n}>`;
+      i++;
+      continue;
+    }
+    if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
+      html += "<hr>";
+      i++;
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, ""));
+      html += `<blockquote>${markdown(buf.join("\n"))}</blockquote>`;
+      continue;
+    }
+    if (/^\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      const row = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = row(line);
+      i += 2;
+      const body: string[][] = [];
+      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
+      html +=
+        "<table><thead><tr>" + head.map((c) => `<th>${inline(c)}</th>`).join("") + "</tr></thead><tbody>" +
+        body.map((r) => "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>").join("") + "</tbody></table>";
+      continue;
+    }
+    if ((m = line.match(/^(\s*)([-*+]|\d+[.)])\s+/))) {
+      const ordered = /\d/.test(m[2]);
+      const start = ordered ? parseInt(m[2], 10) : 1;
+      const baseIndent = m[1].length;
+      const items: string[][] = [];
+      while (i < lines.length) {
+        const lm = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+        if (lm && lm[1].length <= baseIndent + 1) {
+          items.push([lm[3]]);
+          i++;
+          continue;
+        }
+        if (items.length && lines[i].trim() && /^\s+/.test(lines[i])) {
+          items[items.length - 1].push(lines[i].replace(/^\s{1,4}/, ""));
+          i++;
+          continue;
+        }
+        if (items.length && !lines[i].trim() && i + 1 < lines.length && /^(\s*)([-*+]|\d+[.)])\s+/.test(lines[i + 1])) {
+          i++;
+          continue;
+        }
+        break;
+      }
+      const tag = ordered ? "ol" : "ul";
+      html +=
+        `<${tag}${ordered && start !== 1 ? ` start="${start}"` : ""}>` +
+        items
+          .map((parts) => {
+            const [first, ...rest] = parts;
+            const task = first.match(/^\[([ xX])\]\s+(.*)$/);
+            const head = task ? `${task[1] === " " ? "☐" : "☑"} ${inline(task[2])}` : inline(first);
+            return `<li>${head}${rest.length ? markdown(rest.join("\n")) : ""}</li>`;
+          })
+          .join("") +
+        `</${tag}>`;
+      continue;
+    }
+    const buf = [line];
+    i++;
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) buf.push(lines[i++]);
+    html += `<p>${buf.map(inline).join("<br>")}</p>`;
+  }
+  return html;
+}
