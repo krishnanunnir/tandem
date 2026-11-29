@@ -186,8 +186,27 @@ test("LAN: pairing code exchanges for a device token; wrong codes lock out", asy
   const r = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
   assert.equal(r.status, 200);
   assert.equal((await pair(st.code)).status, 401); // single use
-  const status = await call("lan.status");
+  const dev = (method: string, params: object = {}) =>
+    fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method, params }) });
+  // A paired device gets a narrower API than the desktop.
+  for (const m of ["state", "sessions.list", "plugins.list"]) assert.equal((await dev(m)).status, 200, m);
+  for (const [m, p] of [["lan.enable", {}], ["lan.setDeviceApprovals", {}], ["settings.set", { key: "x", value: 1 }], ["mode.set", { mode: "bypass" }], ["providers.setKey", { provider: "openai", key: "k" }], ["plugins.install", { source: "bundled:theme-nord" }], ["bash", { command: "id" }], ["goal.set", {}]] as const) {
+    const r = await dev(m, p);
+    assert.equal(r.status, 403, m);
+    assert.equal((await r.json()).code, "forbidden");
+  }
+  // Device token hashes and other internal settings never leave through settings.get/set.
+  assert.ok(!("lan.devices" in (await call("settings.get"))));
+  await assert.rejects(call("settings.set", { key: "lan.devices", value: [] }), /managed by the app/);
+  // Approvals need the per-device opt-in, and never save "don't ask again" rules.
+  assert.equal((await dev("approve", { id: "nope", allow: true })).status, 403);
+  let status = await call("lan.status");
   assert.equal(status.devices.length, 1);
+  assert.equal(status.devices[0].approvals, undefined);
+  status = await call("lan.setDeviceApprovals", { id: status.devices[0].id, enabled: true });
+  assert.equal(status.devices[0].approvals, true);
+  assert.equal((await dev("approve", { id: "nope", allow: true, remember: "project" })).status, 403);
+  assert.equal((await dev("approve", { id: "nope", allow: true })).status, 404); // past the permission gate
   await call("lan.revoke", { id: status.devices[0].id });
   const denied = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
   assert.equal(denied.status, 401);

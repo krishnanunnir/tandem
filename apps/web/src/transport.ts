@@ -55,6 +55,9 @@ export const isElectron = !!bridge;
 
 let token = pageToken || (storage.get<string>("deviceToken", "") ?? "");
 
+/** True for a paired phone or tablet (LAN browser): a narrower API than the desktop. */
+export const isPairedDevice = () => !bridge && !pageToken;
+
 /** True when this is a LAN browser without a device token yet. */
 export function needsPairing() {
   return !bridge && !token;

@@ -47,6 +47,14 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
+/** A paired LAN device, as the server sees it. */
+export interface DevicePrincipal {
+  id: string;
+  name: string;
+  /** The owner allowed this device to answer Bash / Write / Edit approvals (allow once or deny). */
+  approvals: boolean;
+}
+
 export interface ServerOptions {
   port: number;
   token?: string;
@@ -54,8 +62,10 @@ export interface ServerOptions {
   webDir?: string;
   /** Listen address; "127.0.0.1" (default) or "0.0.0.0" for the LAN Web UI. */
   bind?: string;
-  /** Validates LAN device tokens (see lan.ts). */
-  deviceAuth?: (token: string) => boolean;
+  /** Validates LAN device tokens (see lan.ts); returns the device, or null. */
+  deviceAuth?: (token: string) => DevicePrincipal | null;
+  /** Throws if a paired device may not make this call (see lan.ts). */
+  authorizeDevice?: (device: DevicePrincipal, method: string, params: Record<string, unknown>) => Promise<void> | void;
   /** Exchanges a pairing code for a device token (see lan.ts). */
   pair?: (code: string, name: string) => string | null;
 }
@@ -94,11 +104,12 @@ export function createServer(app: App, opts: ServerOptions) {
     if (opts.bind !== "0.0.0.0" || !h) return false;
     return lanAddresses().has(h.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""));
   };
-  const authed = (req: http.IncomingMessage, url: URL) => {
+  /** "owner" for the app's own token, the device for a paired device, null otherwise. */
+  const principal = (req: http.IncomingMessage, url: URL): "owner" | DevicePrincipal | null => {
     const raw = String(req.headers["x-harness-token"] ?? url.searchParams.get("token") ?? "");
     const given = Buffer.from(raw);
-    if (given.length === tokenBuf.length && timingSafeEqual(given, tokenBuf)) return true;
-    return !!opts.deviceAuth?.(raw);
+    if (given.length === tokenBuf.length && timingSafeEqual(given, tokenBuf)) return "owner";
+    return opts.deviceAuth?.(raw) ?? null;
   };
 
   const send = (res: http.ServerResponse, code: number, body: unknown, type = "application/json; charset=utf-8", extra: Record<string, string> = {}) => {
@@ -182,7 +193,8 @@ export function createServer(app: App, opts: ServerOptions) {
         return device ? send(res, 200, { token: device }) : send(res, 401, { error: "invalid or expired code" });
       }
 
-      if (!authed(req, url)) return send(res, 401, { error: "unauthorized" });
+      const who = principal(req, url);
+      if (!who) return send(res, 401, { error: "unauthorized" });
 
       if (req.method === "GET" && url.pathname === "/api/stream") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -199,12 +211,19 @@ export function createServer(app: App, opts: ServerOptions) {
       if (req.method === "POST" && url.pathname === "/api/call") {
         if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "expected application/json" });
         const body = await readJson(req);
-        const result = await dispatch(app, String(body.method ?? ""), body.params ?? {});
+        const method = String(body.method ?? "");
+        const params = body.params && typeof body.params === "object" ? body.params : {};
+        if (who !== "owner") {
+          // Paired devices get a narrower API than the desktop (see lan.ts).
+          if (!opts.authorizeDevice) return send(res, 403, { error: "not available to paired devices", code: "forbidden" });
+          await opts.authorizeDevice(who, method, params);
+        }
+        const result = await dispatch(app, method, params);
         return send(res, 200, { result: result ?? null });
       }
       return send(res, 404, { error: "not found" });
     } catch (err: any) {
-      const code = err instanceof ApiError ? (err.code === "not_found" ? 404 : err.code === "too_large" ? 413 : 400) : 400;
+      const code = err instanceof ApiError ? (err.code === "not_found" ? 404 : err.code === "too_large" ? 413 : err.code === "forbidden" ? 403 : 400) : 400;
       return send(res, code, { error: String(err?.message ?? err), code: err?.code });
     }
   });

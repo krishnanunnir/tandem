@@ -6,6 +6,7 @@ import type { ApprovalReq } from "../types";
 import { cx } from "../util";
 import { DiffView, TOOL_LABEL } from "./Tools";
 import { composer } from "./composerApi";
+import { isPairedDevice } from "../transport";
 import { layers } from "./common";
 
 type Action = "once" | "session" | "project" | "deny";
@@ -17,7 +18,8 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
   const diff = useMemo(() => diffFor(req.toolName, a), [req.toolName, a]);
   const opts = useMemo(() => {
     const o: [Action, string][] = [["once", "Yes"]];
-    if (req.rule) {
+    // "Don't ask again" rules are saved on the desktop only.
+    if (req.rule && !isPairedDevice()) {
       o.push(["session", req.rule.key === "tool:edits" ? "Yes, and auto-accept edits for this session" : `Yes, and don't ask again for ${req.rule.label} this session`]);
       if (req.rule.key !== "tool:edits") o.push(["project", `Yes, and always allow ${req.rule.label} in this project`]);
     }

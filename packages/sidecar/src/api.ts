@@ -56,6 +56,12 @@ export function registerMethod(name: string, fn: Handler) {
   extra.set(name, fn);
 }
 
+/** Settings the app manages through dedicated methods; never read or written raw. */
+const INTERNAL_SETTING = /^(lan\.|plugins$|mcpControl\.)/;
+function publicSettings(app: App) {
+  return Object.fromEntries(Object.entries(app.store.data.settings).filter(([k]) => !INTERNAL_SETTING.test(k)));
+}
+
 const methods: Record<string, Handler> = {
   // ------------------------------------------------------------ app
   "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames(), credentialStorage: app.credentialStorage, platform: process.platform }),
@@ -63,12 +69,14 @@ const methods: Record<string, Handler> = {
   "projects.open": async (p, app) => app.openProject(str(p.path, "path", 4096)),
   "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),
   "projects.pin": (p, app) => (app.pinProject(str(p.id, "id", 64), !!p.pinned), app.projects()),
-  "settings.get": (_p, app) => app.store.data.settings,
+  "settings.get": (_p, app) => publicSettings(app),
   "settings.set": (p, app) => {
     const key = str(p.key, "key", 100);
     if (!/^[a-zA-Z][\w.]*$/.test(key)) throw new ApiError("bad_request", "invalid setting key");
+    // Paired devices, plugin enablement and the MCP control server have their own methods.
+    if (INTERNAL_SETTING.test(key)) throw new ApiError("bad_request", `${key} is managed by the app`);
     app.store.setSetting(key, p.value);
-    return app.store.data.settings;
+    return publicSettings(app);
   },
 
   // --------------------------------------------------------- models

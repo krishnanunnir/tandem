@@ -544,3 +544,4 @@ body.resizing iframe { pointer-events: none; }
 .plug-manual { margin-top: 20px; padding: 14px; border-radius: 12px; border: 0.5px dashed var(--border-strong); }
 .plug-manual .t { font-size: 13px; font-weight: 550; margin-bottom: 8px; }
 .plug-manual .muted { margin: 8px 0 0; }
+.dev-perm { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--fg-muted); margin-right: 6px; white-space: nowrap; }

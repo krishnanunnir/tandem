@@ -41,7 +41,7 @@ interface LanStatus {
   urls: string[];
   code: string;
   expiresAt: number;
-  devices: { id: string; name: string; created?: number; lastSeen?: number }[];
+  devices: { id: string; name: string; created?: number; lastSeen?: number; approvals?: boolean }[];
 }
 
 /** Optional loopback MCP server so other agents (Claude Code, Cursor, pi…) can drive Tandem. */
@@ -162,6 +162,9 @@ export function RemotePane() {
       )}
       <McpControlSection />
       <h3>Paired devices</h3>
+      <p className="muted small" style={{ margin: "0 0 6px" }}>
+        Paired devices can browse projects and sessions, chat, attach files, queue and stop turns, and switch models. Settings, keys, plugins, modes, permission rules and plan or goal approvals stay on this computer.
+      </p>
       {!s?.devices?.length ? (
         <p className="muted">No devices paired.</p>
       ) : (
@@ -174,6 +177,10 @@ export function RemotePane() {
                 {d.lastSeen ? `Last seen ${fmtAgo(d.lastSeen)}` : d.created ? `Paired ${fmtAgo(d.created)}` : ""}
               </div>
             </div>
+            <label className="dev-perm" title="Allow once or deny Bash, Write and Edit requests from this device">
+              <span>Can approve tool calls</span>
+              <Switch on={!!d.approvals} label={`Let ${d.name || "this device"} approve tool calls`} onClick={() => run("lan.setDeviceApprovals", { id: d.id, enabled: !d.approvals })} />
+            </label>
             <button className="btn-sm" onClick={() => confirm(`Revoke ${d.name || "this device"}? It will need to pair again.`) && run("lan.revoke", { id: d.id })}>
               Revoke
             </button>

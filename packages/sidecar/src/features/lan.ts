@@ -7,6 +7,11 @@
  *  - only SHA-256 hashes of device tokens are stored; devices can be revoked
  *  - failed pairing attempts are rate-limited (5 per minute, then a lockout)
  *  - no router ports are opened and no tunnel is created
+ *  - paired devices get a narrower API than the desktop (DEVICE_METHODS): they
+ *    can browse, chat, attach, queue, stop and switch models; answering Bash /
+ *    Write / Edit approvals (allow once or deny) needs a per-device opt-in;
+ *    modes, plan and goal, settings, credentials, plugins, MCP, permission
+ *    rules, git changes, shell commands and remote access stay on the desktop
  */
 
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -14,6 +19,18 @@ import os from "node:os";
 import { ApiError, registerMethod } from "../api.ts";
 import type { App } from "../app.ts";
 import { createServer } from "../server.ts";
+import type { DevicePrincipal } from "../server.ts";
+
+/** Everything a paired device may call. Anything else is desktop-only. */
+const DEVICE_METHODS = new Set([
+  "app.info", "projects.list", "projects.open", "models.list", "state", "snapshot",
+  "sessions.list", "session.new", "session.open", "session.rename", "session.flags", "session.forkPoints", "session.fork", "session.resume",
+  "prompt", "abort", "approve", "model.set", "thinking.set", "compact",
+  "files.list", "files.read", "files.search", "git.status", "git.diff", "git.worktrees", "plan.list",
+  "plugins.list", "plugins.asset", "services.list",
+]);
+/** Approvals a trusted device may answer; plan and goal approvals stay on the desktop. */
+const DEVICE_APPROVABLE = new Set(["bash", "write", "edit"]);
 
 interface Device {
   id: string;
@@ -21,6 +38,8 @@ interface Device {
   hash: string;
   created: number;
   lastSeen: number;
+  /** May answer Bash / Write / Edit approvals (allow once or deny). Off by default. */
+  approvals?: boolean;
 }
 
 const CODE_TTL = 5 * 60_000;
@@ -99,25 +118,47 @@ export class Lan {
     return token;
   };
 
-  private deviceAuth = (token: string): boolean => {
-    if (!token || token.length > 200) return false;
+  private deviceAuth = (token: string): DevicePrincipal | null => {
+    if (!token || token.length > 200) return null;
     const h = hash(token);
     const list = this.devices();
     const dev = list.find((d) => d.hash === h);
-    if (!dev) return false;
+    if (!dev) return null;
     if (Date.now() - dev.lastSeen > 60_000) (dev.lastSeen = Date.now()), this.saveDevices(list);
-    return true;
+    return { id: dev.id, name: dev.name, approvals: !!dev.approvals };
   };
+
+  /** What a paired device may do: see DEVICE_METHODS and DEVICE_APPROVABLE. */
+  private authorizeDevice = async (dev: DevicePrincipal, method: string, params: Record<string, unknown>) => {
+    if (!DEVICE_METHODS.has(method)) throw new ApiError("forbidden", "This is only available in the desktop app.");
+    if (method !== "approve") return;
+    if (!dev.approvals) throw new ApiError("forbidden", "This device isn't allowed to answer approvals. Allow it under Settings → Remote access on the desktop.");
+    if (params.remember) throw new ApiError("forbidden", "\"Don't ask again\" rules can only be saved on the desktop.");
+    const id = String(params.id ?? "");
+    const req = (await this.app.openHosts()).flatMap((h) => h.guard.pendingRequests()).find((r) => r.id === id);
+    if (!req) throw new ApiError("not_found", "no such approval");
+    if (!DEVICE_APPROVABLE.has(req.toolName)) throw new ApiError("forbidden", "Approve this on the desktop.");
+  };
+
+  setApprovals(id: string, on: boolean) {
+    const list = this.devices();
+    const dev = list.find((d) => d.id === id);
+    if (!dev) throw new ApiError("not_found", "no such device");
+    dev.approvals = on;
+    this.saveDevices(list);
+    this.publish();
+    return this.status();
+  }
 
   async enable(port?: number) {
     if (this.srv) return this.status();
     const want = Number(port) || this.app.store.setting<number>("lan.port", 8790);
-    const srv = createServer(this.app, { port: want, bind: "0.0.0.0", deviceAuth: this.deviceAuth, pair: this.pair });
+    const srv = createServer(this.app, { port: want, bind: "0.0.0.0", deviceAuth: this.deviceAuth, authorizeDevice: this.authorizeDevice, pair: this.pair });
     try {
       this.port = await srv.listen();
     } catch (err: any) {
       if (err?.code !== "EADDRINUSE") throw err;
-      const fallback = createServer(this.app, { port: 0, bind: "0.0.0.0", deviceAuth: this.deviceAuth, pair: this.pair });
+      const fallback = createServer(this.app, { port: 0, bind: "0.0.0.0", deviceAuth: this.deviceAuth, authorizeDevice: this.authorizeDevice, pair: this.pair });
       this.port = await fallback.listen();
       this.srv = fallback;
     }
@@ -162,4 +203,5 @@ export function registerLan() {
     return l.status();
   });
   registerMethod("lan.revoke", (p, app) => lanFor(app).revoke(String(p.id ?? "")));
+  registerMethod("lan.setDeviceApprovals", (p, app) => lanFor(app).setApprovals(String(p.id ?? ""), !!p.enabled));
 }
