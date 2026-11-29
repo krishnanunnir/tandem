@@ -28,16 +28,55 @@
   "build": {
     "appId": "dev.harness.app",
     "productName": "Harness",
-    "directories": { "output": "release" },
+    "directories": {
+      "output": "release"
+    },
     "asar": true,
-    "files": ["dist/**/*", "package.json"],
-    "asarUnpack": ["dist/sidecar.mjs", "dist/plugins/**", "node_modules/**"],
-    "extraResources": [
-      { "from": "../web/dist", "to": "web" },
-      { "from": "../legacy-web", "to": "legacy-web" }
+    "files": [
+      "dist/**/*",
+      "package.json"
     ],
-    "mac": { "category": "public.app-category.developer-tools", "target": ["dmg", "zip"] },
-    "win": { "target": ["nsis"] },
-    "linux": { "category": "Development", "target": ["AppImage", "deb"] }
+    "asarUnpack": [
+      "dist/sidecar.mjs",
+      "dist/plugins/**",
+      "node_modules/**"
+    ],
+    "extraResources": [
+      {
+        "from": "../web/dist",
+        "to": "web"
+      },
+      {
+        "from": "../legacy-web",
+        "to": "legacy-web"
+      },
+      {
+        "from": "../../target/release",
+        "to": "bin",
+        "filter": [
+          "host-core",
+          "host-core.exe"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "category": "Development",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
   }
 }

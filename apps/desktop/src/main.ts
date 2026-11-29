@@ -69,6 +69,13 @@ function sidecarCommand(): { command: string; args: string[]; env: NodeJS.Proces
   const env: NodeJS.ProcessEnv = { NODE_COMPILE_CACHE: path.join(app.getPath("userData"), "compile-cache"), ...process.env, HARNESS_DESKTOP: "1" };
   delete env.HARNESS_CRED_KEY;
   delete env.ELECTRON_RUN_AS_NODE;
+  // Rust host core: shipped in resources/bin when packaged, built in the repo's target/ in dev.
+  if (!env.HARNESS_HOST_CORE) {
+    const exe = process.platform === "win32" ? "host-core.exe" : "host-core";
+    const repo = path.resolve(appRoot, "..", "..");
+    const found = (app.isPackaged ? [path.join(process.resourcesPath, "bin", exe)] : [path.join(repo, "target", "release", exe), path.join(repo, "target", "debug", exe)]).find((f) => fs.existsSync(f));
+    if (found) env.HARNESS_HOST_CORE = found;
+  }
   if (process.env.HARNESS_SIDECAR_DEV === "1" && !app.isPackaged) {
     // Run the TypeScript sources with the system Node (≥ 22.19 strips types).
     const src = path.resolve(appRoot, "..", "..", "packages", "sidecar", "src", "main.ts");
