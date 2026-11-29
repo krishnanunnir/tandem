@@ -1,0 +1,112 @@
+import { useEffect, useState } from "react";
+import { Icon } from "../icons";
+import { app, toast } from "../store";
+import { call } from "../transport";
+import { copyText, fmtAgo } from "../util";
+import { Switch } from "../components/common";
+import { useCall } from "./useCall";
+import { Unavailable } from "./Settings";
+
+interface LanStatus {
+  enabled: boolean;
+  port?: number;
+  urls: string[];
+  code: string;
+  expiresAt: number;
+  devices: { id: string; name: string; created?: number; lastSeen?: number }[];
+}
+
+export function RemotePane() {
+  const lan = useCall<LanStatus>("lan.status");
+  const [, tick] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => app.on("lan", (e) => e.status && lan.setData(e.status)), []);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const run = async (method: string, params: object = {}) => {
+    setBusy(true);
+    try {
+      lan.setData(await call<LanStatus>(method, params));
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(false);
+  };
+  if (lan.unavailable) return <><h3>Remote access</h3><Unavailable what="Remote access" /></>;
+  const s = lan.data;
+  const left = s ? Math.max(0, Math.round((s.expiresAt - Date.now()) / 1000)) : 0;
+  return (
+    <>
+      <h3>Remote access</h3>
+      <div className="toggle-row">
+        <div className="grow">
+          Use Harness from another device
+          <span className="muted">Serve this UI on your local network so a phone, tablet or another computer can pair and work with your projects.</span>
+        </div>
+        <Switch on={!!s?.enabled} disabled={busy || !s} label="Enable remote access" onClick={() => run(s?.enabled ? "lan.disable" : "lan.enable")} />
+      </div>
+      <div className="banner warn-inline">
+        <Icon name="alert" />
+        <span className="grow">Local network only. Anyone on this network who gets a pairing code can control the agent on this machine, so only enable it on networks you trust.</span>
+      </div>
+      {s?.enabled && (
+        <>
+          <h3>Addresses</h3>
+          {s.urls.length ? (
+            s.urls.map((u) => (
+              <div className="kv" key={u}>
+                <span className="mono">{u}</span>
+                <button className="btn-sm" onClick={() => (copyText(u), toast("Copied"))}>
+                  <Icon name="copy" /> Copy
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="muted">No network addresses found.</p>
+          )}
+          <h3>Pairing code</h3>
+          <div className="pair-code-box">
+            {s.code && left > 0 ? (
+              <>
+                <div className="pair-code" aria-label={`Pairing code ${s.code}`}>
+                  {s.code.slice(0, 3)}
+                  <span className="gap" />
+                  {s.code.slice(3)}
+                </div>
+                <div className="muted">
+                  Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+                </div>
+              </>
+            ) : (
+              <div className="muted">The code expired.</div>
+            )}
+            <button className="btn-sm" disabled={busy} onClick={() => run("lan.newCode")}>
+              <Icon name="refresh" /> New code
+            </button>
+          </div>
+        </>
+      )}
+      <h3>Paired devices</h3>
+      {!s?.devices?.length ? (
+        <p className="muted">No devices paired.</p>
+      ) : (
+        s.devices.map((d) => (
+          <div className="ext-row" key={d.id}>
+            <Icon name="monitor" className="ext-ic" />
+            <div className="nm">
+              <div>{d.name || "Device"}</div>
+              <div className="st">
+                {d.lastSeen ? `Last seen ${fmtAgo(d.lastSeen)}` : d.created ? `Paired ${fmtAgo(d.created)}` : ""}
+              </div>
+            </div>
+            <button className="btn-sm" onClick={() => confirm(`Revoke ${d.name || "this device"}? It will need to pair again.`) && run("lan.revoke", { id: d.id })}>
+              Revoke
+            </button>
+          </div>
+        ))
+      )}
+    </>
+  );
+}

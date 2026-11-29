@@ -1,0 +1,338 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "../icons";
+import { markdown } from "../markdown";
+import { app } from "../store";
+import type { Item, ProjectView } from "../store";
+import type { ApprovalReq } from "../types";
+import { act, approve, sendText, setMode, ui } from "../actions";
+import { copyText, cx } from "../util";
+import { CopyButton } from "./common";
+import { ToolRow } from "./Tools";
+import { ApprovalCard } from "./Approval";
+import { Hero } from "./Hero";
+
+// ---------------------------------------------------------------- rows
+
+const UserRow = memo(function UserRow({ it }: { it: Extract<Item, { kind: "user" }> }) {
+  const extra = it.imageCount - it.images.length;
+  return (
+    <div className="msg-user turn done-row">
+      <div className="bubble">
+        {it.images.length > 0 && (
+          <div className="bubble-imgs">
+            {it.images.map((src, i) => (
+              <img key={i} src={src} alt={`attachment ${i + 1}`} onClick={() => window.open(src, "_blank", "noopener")} />
+            ))}
+          </div>
+        )}
+        {it.text}
+        {extra > 0 && <div className="bubble-imgnote"><Icon name="image" />{extra} image{extra > 1 ? "s" : ""}</div>}
+      </div>
+    </div>
+  );
+});
+
+const ThinkingRow = memo(function ThinkingRow({ it }: { it: Extract<Item, { kind: "thinking" }> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className={cx("think turn", !it.done && "live", open && "open", it.done && "done-row")}>
+      <button className="think-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Icon name="brain" />
+        <span className="lbl">{it.done ? (it.secs ? `Thought for ${it.secs}s` : "Thoughts") : "Thinking…"}</span>
+        <Icon name="chev" className="chev" />
+      </button>
+      <div className="think-body">
+        <div>{open && <div className="think-text">{it.text}</div>}</div>
+      </div>
+    </div>
+  );
+});
+
+const TextRow = memo(function TextRow({ it, planMode }: { it: Extract<Item, { kind: "text" }>; planMode: boolean }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  return (
+    <div className={cx("msg-assistant turn", it.done && "done-row")}>
+      <div className={cx("md", !it.done && "streaming")} dangerouslySetInnerHTML={{ __html: markdown(it.text) }} />
+      {it.done && planMode && it.text.length > 40 && (
+        <div className="msg-actions show">
+          <button
+            className="btn-sm"
+            disabled={!!saved}
+            onClick={async () => {
+              const title = /^#+\s*(.+)$/m.exec(it.text)?.[1]?.slice(0, 80);
+              const r = await act<{ path: string }>("plan.save", { markdown: it.text, title }, "Plan saved");
+              if (r) {
+                setSaved(r.path);
+                app.active?.bumpSessions();
+              }
+            }}
+          >
+            <Icon name="plan" /> {saved ? "Saved" : "Save plan"}
+          </button>
+          {saved && (
+            <button className="btn-sm ghost" onClick={() => ui({ t: "workpanel", tab: "plan" })}>
+              Open in Plan tab
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const ToolsRow = memo(function ToolsRow({ it }: { it: Extract<Item, { kind: "tools" }> }) {
+  const done = it.tools.every((t) => t.state === "ok" || t.state === "fail" || t.state === "denied");
+  return (
+    <div className={cx("tools turn", done && "done-row")}>
+      {it.tools.map((t) => (
+        <ToolRow key={t.id} t={t} />
+      ))}
+    </div>
+  );
+});
+
+const NoticeRow = memo(function NoticeRow({ it }: { it: Extract<Item, { kind: "notice" }> }) {
+  return (
+    <div className={cx("notice turn", it.level === "err" ? "err" : "info")}>
+      <Icon name={it.level === "err" ? "alert" : "pause"} />
+      <span>{it.text}</span>
+      {it.retry && (
+        <button
+          className="btn-sm"
+          onClick={() => {
+            app.active?.dismissNotice(it.id);
+            sendText(it.retry!);
+          }}
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  );
+});
+
+const BashRow = memo(function BashRow({ it }: { it: Extract<Item, { kind: "bash" }> }) {
+  return (
+    <div className="bash-msg turn done-row">
+      <div className="tool-out">
+        <div className="lbl">
+          <span>$ {it.command}</span>
+          <span>{it.exitCode != null ? `exit ${it.exitCode}` : ""}</span>
+        </div>
+        <pre>{it.output}</pre>
+      </div>
+    </div>
+  );
+});
+
+const NoteRow = memo(function NoteRow({ it }: { it: Extract<Item, { kind: "note" }> }) {
+  return (
+    <div className="compact-note turn">
+      <span>{it.label}</span>
+      <button onClick={() => ui({ t: "text", title: it.title, text: it.summary })}>summary</button>
+    </div>
+  );
+});
+
+const CustomRow = memo(function CustomRow({ it }: { it: Extract<Item, { kind: "custom" }> }) {
+  return (
+    <div className="msg-assistant turn done-row">
+      <div className="md" dangerouslySetInnerHTML={{ __html: markdown(it.text) }} />
+    </div>
+  );
+});
+
+const MetaRow = memo(function MetaRow({ it }: { it: Extract<Item, { kind: "meta" }> }) {
+  return (
+    <div className="turn-meta turn">
+      <CopyButton text={it.copy} label={false} className="icon-btn" title="Copy last answer" />
+      {it.bits.map((b, i) => (
+        <span key={i} className="bit">
+          {i > 0 && <span className="sep" />}
+          <span>{b}</span>
+        </span>
+      ))}
+    </div>
+  );
+});
+
+function Row({ it, planMode }: { it: Item; planMode: boolean }) {
+  switch (it.kind) {
+    case "user":
+      return <UserRow it={it} />;
+    case "thinking":
+      return <ThinkingRow it={it} />;
+    case "text":
+      return <TextRow it={it} planMode={planMode} />;
+    case "tools":
+      return <ToolsRow it={it} />;
+    case "notice":
+      return <NoticeRow it={it} />;
+    case "bash":
+      return <BashRow it={it} />;
+    case "note":
+      return <NoteRow it={it} />;
+    case "custom":
+      return <CustomRow it={it} />;
+    case "meta":
+      return <MetaRow it={it} />;
+  }
+}
+
+// ---------------------------------------------------------------- live area
+
+const VERBS = ["Thinking", "Pondering", "Reasoning", "Exploring", "Considering", "Working", "Tinkering", "Crafting", "Mulling", "Synthesizing", "Untangling", "Brewing"];
+
+function Working({ start, label }: { start: number | null; label?: string }) {
+  const [, tick] = useState(0);
+  const [verb, setVerb] = useState(() => Math.floor(Math.random() * VERBS.length));
+  useEffect(() => {
+    const t1 = setInterval(() => tick((n) => n + 1), 1000);
+    const t2 = setInterval(() => setVerb((v) => (v + 1) % VERBS.length), 3200);
+    return () => (clearInterval(t1), clearInterval(t2));
+  }, []);
+  const secs = start ? Math.max(0, Math.round((Date.now() - start) / 1000)) : 0;
+  return (
+    <div className="working" role="status">
+      <Icon name="spark" className="spark" />
+      <span className="verb">{label ?? VERBS[verb]}…</span>
+      <span className="meta">({secs}s · esc to interrupt)</span>
+    </div>
+  );
+}
+
+function PlanBar() {
+  return (
+    <div className="plan-bar turn">
+      <div className="t">
+        <Icon name="plan" /> Ready to build this plan?
+      </div>
+      <div className="d">Plan mode kept the workspace read-only. Choose how Harness should carry it out.</div>
+      <div className="row">
+        <button
+          className="btn primary"
+          onClick={async () => {
+            app.active?.hidePlanBar();
+            await setMode("acceptEdits", false);
+            sendText("The plan is approved. Implement it now, step by step, and verify the result.");
+          }}
+        >
+          Approve · auto-accept edits
+        </button>
+        <button
+          className="btn"
+          onClick={async () => {
+            app.active?.hidePlanBar();
+            await setMode("ask", false);
+            sendText("The plan is approved. Implement it now, step by step, and verify the result.");
+          }}
+        >
+          Approve · ask before each edit
+        </button>
+        <button
+          className="btn"
+          onClick={() => {
+            app.active?.hidePlanBar();
+            document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+          }}
+        >
+          Keep planning
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- transcript
+
+export function Transcript({ view }: { view: ProjectView }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const col = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const planMode = view.state?.mode === "plan";
+  const empty = view.loaded && view.items.length === 0 && !view.busy;
+
+  // Follow the bottom while content grows: one read + one write per frame, from a ResizeObserver.
+  useEffect(() => {
+    const sc = scroller.current;
+    const c = col.current;
+    if (!sc || !c) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) sc.scrollTop = sc.scrollHeight;
+    });
+    ro.observe(c);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    stick.current = true;
+    setShowJump(false);
+    const sc = scroller.current;
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  }, [view.epoch, view.id]);
+
+  const onScroll = useCallback(() => {
+    const sc = scroller.current!;
+    const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
+    stick.current = near;
+    setShowJump((s) => (s === !near ? s : !near));
+  }, []);
+
+  const onClick = useCallback((e: React.MouseEvent) => {
+    const b = (e.target as HTMLElement).closest("[data-copy-code]");
+    if (!b) return;
+    const code = b.closest(".codeblock")?.querySelector("pre")?.textContent ?? "";
+    copyText(code);
+    const prev = b.innerHTML;
+    b.textContent = "Copied";
+    setTimeout(() => (b.innerHTML = prev), 1200);
+  }, []);
+
+  // "Save plan" goes under the last text block of each turn only.
+  const finalTexts = useMemo(() => {
+    const ids = new Set<string>();
+    if (!planMode) return ids;
+    let last: string | null = null;
+    for (const it of view.items) {
+      if (it.kind === "user") {
+        if (last) ids.add(last);
+        last = null;
+      } else if (it.kind === "text") last = it.id;
+    }
+    if (last && !view.busy) ids.add(last);
+    return ids;
+  }, [view.items, planMode, view.busy]);
+
+  const approvals: ApprovalReq[] = view.approvals;
+  const top = approvals[approvals.length - 1];
+
+  return (
+    <div className="scroll-wrap">
+      <div className="scroller" ref={scroller} onScroll={onScroll} onClick={onClick}>
+        <div className="col" ref={col}>
+          {empty && <Hero state={view.state} />}
+          {view.items.map((it) => (
+            <Row key={it.id} it={it} planMode={finalTexts.has(it.id)} />
+          ))}
+          {view.planBar && !view.busy && <PlanBar />}
+          {approvals.map((a) => (
+            <ApprovalCard key={a.id} req={a} top={a === top} onDecide={(action, fb) => approve(a.id, action, fb)} />
+          ))}
+          {(view.busy || view.compacting) && approvals.length === 0 && <Working start={view.turnStart} label={view.compacting ? "Compacting context" : undefined} />}
+        </div>
+      </div>
+      <button
+        className={cx("jump", showJump && "show")}
+        title="Jump to latest"
+        aria-label="Jump to latest"
+        onClick={() => {
+          const sc = scroller.current!;
+          sc.scrollTo({ top: sc.scrollHeight, behavior: "smooth" });
+          stick.current = true;
+        }}
+      >
+        <Icon name="down" />
+      </button>
+    </div>
+  );
+}
