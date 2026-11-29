@@ -103,7 +103,7 @@ export function ProjectPane({ view }: { view: ProjectView }) {
       <h3>Context</h3>
       <div className="kv"><span>Usage</span><span className="v">{st.context ? `${fmtTokens(st.context.tokens || 0)} / ${fmtTokens(st.context.contextWindow || 0)}` : "—"}</span></div>
       <div className="kv"><span>Automatic compaction</span><span className="v">{st.autoCompaction ? "on" : "off"}</span></div>
-      <div className="kv"><span>Harness version</span><span className="v">{VERSION}</span></div>
+      <div className="kv"><span>Tandem version</span><span className="v">{VERSION}</span></div>
     </>
   );
 }
@@ -178,7 +178,7 @@ export function AppearancePane() {
         <>
           <button className={cx("mode-card", !active && "on")} onClick={() => (applyPluginTheme(null), setActive(null))}>
             <Icon name="palette" />
-            <span><div className="t">Harness default</div><div className="d">The built-in warm palette.</div></span>
+            <span><div className="t">Tandem default</div><div className="d">The built-in warm palette.</div></span>
           </button>
           {themes.map((t) => {
             const id = `${t.plugin.id}:${t.id}`;

@@ -258,7 +258,7 @@ export class ProjectStore {
     }
     if (m.model) this.lastModel = m.model;
     if (m.stop === "error" && m.error) this.notice("err", m.error);
-    if (m.stop === "aborted") this.notice("info", "Interrupted · tell Harness what to do instead");
+    if (m.stop === "aborted") this.notice("info", "Interrupted · tell Tandem what to do instead");
   }
 
   private renderMessage(m: WireMessage, results: Map<string, any>, busy: boolean) {
@@ -391,7 +391,7 @@ export class ProjectStore {
         if (m?.usage) this.turnTokens += m.usage.output || 0;
         if (m?.model) this.lastModel = m.model;
         if (m?.stop === "error" && m.error) this.notice("err", m.error);
-        if (m?.stop === "aborted") this.notice("info", "Interrupted · tell Harness what to do instead");
+        if (m?.stop === "aborted") this.notice("info", "Interrupted · tell Tandem what to do instead");
         this.live = null;
         break;
       }
@@ -453,7 +453,7 @@ export class ProjectStore {
         this.turnTokens = 0;
         const plan = this.view.state?.mode === "plan" && !e.aborted && !e.error;
         this.set({ busy: false, turnStart: null, planBar: plan, sessionsVersion: this.view.sessionsVersion + 1 });
-        if (typeof document !== "undefined" && document.hidden && !e.aborted) desktop?.notify?.("Harness", e.error ? `Turn failed: ${e.error}` : `${this.view.state?.project ?? "Agent"} finished`);
+        if (typeof document !== "undefined" && document.hidden && !e.aborted) desktop?.notify?.("Tandem", e.error ? `Turn failed: ${e.error}` : `${this.view.state?.project ?? "Agent"} finished`);
         break;
       }
       case "sessions_changed":
@@ -614,7 +614,7 @@ class AppStore {
     const next = { busy: v.busy, approvals: v.approvals.length };
     if (prev && prev.busy === next.busy && prev.approvals === next.approvals) return;
     if (next.approvals > (prev?.approvals ?? 0) && typeof document !== "undefined" && document.hidden) {
-      desktop?.notify?.("Harness needs your approval", `${v.state?.project ?? "A project"}: ${v.approvals[v.approvals.length - 1]?.toolName ?? "tool"} is waiting`);
+      desktop?.notify?.("Tandem needs your approval", `${v.state?.project ?? "A project"}: ${v.approvals[v.approvals.length - 1]?.toolName ?? "tool"} is waiting`);
     }
     this.set({ status: { ...this.view.status, [id]: next } });
     const total = Object.values(this.view.status).reduce((n, s) => n + s.approvals, 0);

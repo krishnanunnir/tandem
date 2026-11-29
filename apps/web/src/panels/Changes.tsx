@@ -72,7 +72,7 @@ export default function Changes({ view }: { view: ProjectView }) {
     setBusy(false);
   };
 
-  if (error === "unavailable") return <Empty icon="git" title="Changes aren't available">This Harness backend doesn't expose git yet.</Empty>;
+  if (error === "unavailable") return <Empty icon="git" title="Changes aren't available">This Tandem backend doesn't expose git yet.</Empty>;
   if (error) return <Empty icon="git" title="Not a git repository">{error}</Empty>;
   if (!status) return <div className="wp-empty">Loading…</div>;
 

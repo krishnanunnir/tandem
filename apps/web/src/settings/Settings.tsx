@@ -49,7 +49,7 @@ export function Unavailable({ what }: { what: string }) {
   return (
     <div className="unavail">
       <Icon name="alert" />
-      <span>{what} isn't available in this version of the Harness backend yet.</span>
+      <span>{what} isn't available in this version of the Tandem backend yet.</span>
     </div>
   );
 }

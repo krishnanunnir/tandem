@@ -1,4 +1,4 @@
-# Harness protocol
+# Tandem protocol
 
 All frontends talk to the pi **sidecar** (`packages/sidecar`) through one
 transport-neutral API: `call(method, params) → result` and an **event stream**.

@@ -44,7 +44,7 @@ interface LanStatus {
   devices: { id: string; name: string; created?: number; lastSeen?: number }[];
 }
 
-/** Optional loopback MCP server so other agents (Claude Code, Cursor, pi…) can drive Harness. */
+/** Optional loopback MCP server so other agents (Claude Code, Cursor, pi…) can drive Tandem. */
 function McpControlSection() {
   const ctl = useCall<{ enabled: boolean; url: string; configFile: string }>("mcpControl.status");
   const [busy, setBusy] = useState(false);
@@ -64,7 +64,7 @@ function McpControlSection() {
       <h3>Agent control (MCP)</h3>
       <div className="toggle-row">
         <div className="grow">
-          Let other agents drive Harness
+          Let other agents drive Tandem
           <span className="muted">Runs an MCP server on this machine only (127.0.0.1) with tools to list projects, send prompts and read transcripts. Approvals still appear here.</span>
         </div>
         <Switch on={!!s?.enabled} disabled={busy || !s} label="Enable MCP control server" onClick={toggle} />
@@ -108,7 +108,7 @@ export function RemotePane() {
       <h3>Remote access</h3>
       <div className="toggle-row">
         <div className="grow">
-          Use Harness from another device
+          Use Tandem from another device
           <span className="muted">Serve this UI on your local network so a phone, tablet or another computer can pair and work with your projects.</span>
         </div>
         <Switch on={!!s?.enabled} disabled={busy || !s} label="Enable remote access" onClick={() => run(s?.enabled ? "lan.disable" : "lan.enable")} />

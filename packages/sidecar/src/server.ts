@@ -29,9 +29,9 @@ export function defaultWebDir(): string | undefined {
   return candidates.find((d) => d && fs.existsSync(path.join(d, "index.html")));
 }
 
-const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Harness</title>
+const NOT_BUILT = `<!doctype html><meta charset="utf-8"><title>Tandem</title>
 <body style="font:15px/1.6 system-ui;max-width:560px;margin:15vh auto;padding:0 20px;color:#3d3d3a">
-<h1 style="font:400 28px Georgia,serif">The Harness UI isn't built yet</h1>
+<h1 style="font:400 28px Georgia,serif">The Tandem UI isn't built yet</h1>
 <p>Run <code>npm run build:web</code> in the repository, then reload this page.</p></body>`;
 
 const TYPES: Record<string, string> = {

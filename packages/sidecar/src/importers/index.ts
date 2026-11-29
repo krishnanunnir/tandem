@@ -1,7 +1,7 @@
 /**
  * Session import: find local Claude Code, Codex and OpenCode sessions and
  * convert them into pi sessions (written through pi's SessionManager, so they
- * open and continue in pi and Harness like any other session).
+ * open and continue in pi and Tandem like any other session).
  *
  * Each imported pi session starts with a `custom` entry of type
  * `harness.import` naming the source; scanning reads those back so a source

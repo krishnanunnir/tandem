@@ -1,7 +1,7 @@
 /**
  * Permission guard: decides whether each tool call pi wants to make may run.
  *
- * pi itself never asks before a tool call. Harness installs this guard as a
+ * pi itself never asks before a tool call. Tandem installs this guard as a
  * `tool_call` hook, so every call is checked here first and, when needed,
  * paused until the user answers in the UI.
  *
@@ -259,8 +259,8 @@ export class Guard {
     if (this.mode === "bypass") return { action: "allow", reason: "bypass mode" };
     const base = this.evaluateBase(toolName, input);
     const override = this.policy?.tools[toolName];
-    if (!override || base.action === "deny") return override === "deny" ? { action: "deny", reason: `The ${toolName} tool is disabled in Harness settings.` } : base;
-    if (override === "deny") return { action: "deny", reason: `The ${toolName} tool is disabled in Harness settings.` };
+    if (!override || base.action === "deny") return override === "deny" ? { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` } : base;
+    if (override === "deny") return { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` };
     if (override === "ask" && base.action === "allow") return { action: "ask", reason: `Settings require approval for ${toolName}` };
     if (override === "allow" && base.action === "ask" && !base.warning && !/outside the project|sensitive/i.test(base.reason)) {
       return { action: "allow", reason: `${toolName} allowed in settings` };

@@ -5,13 +5,13 @@ import { app, toast, useApp } from "../store";
 import type { ProjectView } from "../store";
 import type { Project, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
-import { cx, dayBucket, shortPath } from "../util";
+import { cx, dayBucket } from "../util";
 import { Popover } from "./common";
 
 export async function openFolder() {
   let path: string | null = null;
   if (desktop?.pickFolder) path = await desktop.pickFolder().catch(() => null);
-  else path = prompt("Open a project folder (absolute path on the machine running Harness):", "");
+  else path = prompt("Open a project folder (absolute path on the machine running Tandem):", "");
   if (!path?.trim()) return;
   try {
     const rec = await call<Project>("projects.open", { path: path.trim() });
@@ -58,7 +58,7 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
             className="pop-i danger"
             onClick={async () => {
               setMenu(null);
-              if (!confirm(`Remove ${p.name} from Harness? The folder and its sessions are not deleted.`)) return;
+              if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
               const list = await act<Project[]>("projects.remove", { id: p.id });
               if (list) app.setProjects(list);
             }}
@@ -225,8 +225,10 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     <aside className="sidebar" aria-label="Projects and sessions">
       <div className="sb-top">
         <div className="brand">
-          <Icon name="spark" className="spark" />
-          Harness
+          <span className="mark-tile">
+            <Icon name="spark" className="spark" />
+          </span>
+          Tandem
         </div>
         <div className="grow" />
         <button className="icon-btn" onClick={() => ui({ t: "palette" })} title="Command palette (⌘K)" aria-label="Command palette">
@@ -271,15 +273,8 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         {view.id && <Sessions view={view} />}
       </div>
       <div className="sb-foot">
-        <div className="avatar">{(st?.project || "H").slice(0, 1).toUpperCase()}</div>
-        <div className="foot-meta">
-          <div className="t">{st?.project || "Harness"}</div>
-          <div className="s" title={st?.cwd}>
-            {shortPath(st?.cwd || "—")}
-          </div>
-        </div>
-        <button className="icon-btn" onClick={() => openSettings()} title="Settings (⌘,)" aria-label="Settings">
-          <Icon name="settings" />
+        <button className="foot-btn" onClick={() => openSettings()} title="Settings (⌘,)">
+          <Icon name="settings" /> Settings <span className="kbd">⌘,</span>
         </button>
       </div>
     </aside>

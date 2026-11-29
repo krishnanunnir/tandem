@@ -210,7 +210,7 @@ function PlanBar() {
       <div className="t">
         <Icon name="plan" /> Ready to build this plan?
       </div>
-      <div className="d">Plan mode kept the workspace read-only. Choose how Harness should carry it out.</div>
+      <div className="d">Plan mode kept the workspace read-only. Choose how Tandem should carry it out.</div>
       <div className="row">
         <button
           className="btn primary"

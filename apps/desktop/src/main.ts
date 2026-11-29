@@ -177,8 +177,8 @@ function createWindow() {
     minWidth: 520,
     minHeight: 400,
     show: false,
-    title: "Harness",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#262624" : "#faf9f5",
+    title: "Tandem",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1b1a19" : "#fbfbf9",
     ...(isMac ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 14 } } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

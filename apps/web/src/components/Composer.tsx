@@ -37,7 +37,7 @@ export const COMMANDS: Command[] = [
   { cmd: "/mcp", desc: "Manage MCP servers", run: () => openSettings("mcp") },
   { cmd: "/plugins", desc: "Manage plugins", run: () => openSettings("plugins") },
   { cmd: "/import", desc: "Import sessions from other agents", run: () => openSettings("import") },
-  { cmd: "/remote", desc: "Use Harness from another device on your network", run: () => openSettings("remote") },
+  { cmd: "/remote", desc: "Use Tandem from another device on your network", run: () => openSettings("remote") },
   { cmd: "/theme", desc: "Switch light / dark", run: () => toggleTheme() },
   { cmd: "/help", desc: "Shortcuts and help", run: () => openSettings("shortcuts") },
 ];
@@ -291,10 +291,10 @@ export function Composer({ view }: { view: ProjectView }) {
 
   const has = !!text.trim() || images.length > 0;
   const placeholder = top
-    ? "Type to decline and tell Harness what to do instead…"
+    ? "Type to decline and tell Tandem what to do instead…"
     : busy
       ? narrow ? "Queue a follow-up…" : "Queue a follow-up · ⌘Enter steers the current turn"
-      : narrow ? "Ask Harness anything…" : "Ask Harness to build, fix or explain anything…";
+      : narrow ? "Ask Tandem anything…" : "Ask Tandem to build, fix or explain anything…";
   const mode = st?.mode ?? "ask";
   const mi = MODE_INFO[mode] ?? MODE_INFO.ask;
   const queue = [...(view.queue.steering || []).map((t) => ["steer", t]), ...(view.queue.followUp || []).map((t) => ["queued", t])];

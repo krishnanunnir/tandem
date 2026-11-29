@@ -73,9 +73,9 @@ export function Pairing({ onPaired }: { onPaired: () => void }) {
     <div className="pairing">
       <div className="pair-card">
         <Icon name="spark" className="spark" />
-        <h1>Connect to Harness</h1>
+        <h1>Connect to Tandem</h1>
         <p>
-          On the computer running Harness, open <b>Settings → Remote access</b> and enter the 6‑digit pairing code shown there.
+          On the computer running Tandem, open <b>Settings → Remote access</b> and enter the 6‑digit pairing code shown there.
         </p>
         <div className="code-inputs" onPaste={(e) => (e.preventDefault(), set(0, e.clipboardData.getData("text")))}>
           {digits.map((d, i) => (

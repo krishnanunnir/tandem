@@ -2,7 +2,7 @@
   "name": "@harness/desktop",
   "version": "0.4.0",
   "private": true,
-  "description": "Harness desktop shell: Electron main + preload around the bundled pi sidecar",
+  "description": "Tandem desktop shell: Electron main + preload around the bundled pi sidecar",
   "license": "MIT",
   "main": "dist/main.js",
   "scripts": {
@@ -28,8 +28,8 @@
     "typescript": "5.9.3"
   },
   "build": {
-    "appId": "dev.harness.app",
-    "productName": "Harness",
+    "appId": "dev.tandem.app",
+    "productName": "Tandem",
     "directories": {
       "output": "release"
     },
@@ -85,9 +85,9 @@
         "AppImage",
         "deb"
       ],
-      "executableName": "harness"
+      "executableName": "tandem"
     },
-    "executableName": "harness",
+    "executableName": "tandem",
     "publish": [
       {
         "provider": "github",
@@ -103,7 +103,7 @@
     },
     "generateUpdatesFilesForAllChannels": true
   },
-  "author": "Harness contributors",
+  "author": "Tandem contributors",
   "repository": {
     "type": "git",
     "url": "https://github.com/krishnanunnir/harness.git"

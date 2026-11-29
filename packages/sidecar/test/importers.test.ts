@@ -132,7 +132,7 @@ test("Claude Code: active branch, merged chunks, tool results, mapped tools, tim
   assert.equal(meta.data.sourcePath, item.path);
   assert.equal(meta.data.sourceCwd, "/work/demo-app");
 
-  // Harness lists it like any other pi session for the project.
+  // Tandem lists it like any other pi session for the project.
   const listed = await SessionManager.list(proj);
   assert.ok(listed.some((s: any) => s.path === res.path && s.name === res.title));
 });

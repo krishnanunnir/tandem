@@ -301,7 +301,7 @@ pub fn evaluate(ctx: &Ctx, tool: &str, input: &Value, overrides: &BTreeMap<Strin
     let (base, _) = evaluate_base(ctx, tool, input);
     let Some(ov) = overrides.get(tool).copied() else { return base };
     if ov == Action::Deny {
-        return Verdict::new(Action::Deny, format!("The {tool} tool is disabled in Harness settings."));
+        return Verdict::new(Action::Deny, format!("The {tool} tool is disabled in Tandem settings."));
     }
     if base.action == Action::Deny {
         return base;

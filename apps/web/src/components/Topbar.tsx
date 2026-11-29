@@ -71,7 +71,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
   );
 
   useEffect(() => {
-    document.title = st?.project ? `${st.project} · Harness` : "Harness";
+    document.title = st?.project ? `${st.project} · Tandem` : "Tandem";
   }, [st?.project]);
 
   return (
@@ -162,7 +162,7 @@ export function Banners({ view }: { view: ProjectView }) {
         <div className="banner info">
           <Icon name="pause" />
           <span className="grow">
-            <b>This session was interrupted.</b> Harness stopped before the work finished{typeof st.interrupted === "object" && st.interrupted?.reason ? ` (${st.interrupted.reason})` : ""}.
+            <b>This session was interrupted.</b> Tandem stopped before the work finished{typeof st.interrupted === "object" && st.interrupted?.reason ? ` (${st.interrupted.reason})` : ""}.
           </span>
           <button
             className="btn-sm primary"

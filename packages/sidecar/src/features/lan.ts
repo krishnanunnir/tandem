@@ -1,6 +1,6 @@
 /**
  * LAN Web UI: an optional second HTTP server bound to all interfaces so a
- * phone or tablet on the same network can use Harness. Off by default.
+ * phone or tablet on the same network can use Tandem. Off by default.
  *
  *  - access requires pairing: a 6-digit code (shown in the app, valid 5 min,
  *    single use) is exchanged for a random device token

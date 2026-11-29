@@ -1,13 +1,13 @@
 /**
  * MCP control server: lets another agent (Claude Code, Cursor, pi…) drive
- * Harness over the Model Context Protocol. Off by default; enable with the
+ * Tandem over the Model Context Protocol. Off by default; enable with the
  * setting `mcpControl.enabled` (Settings → Remote access) or HARNESS_MCP_CONTROL=1.
  *
  *  - loopback only (127.0.0.1), streamable-HTTP transport (JSON responses)
  *  - bearer token required; the URL and token are written to
  *    ~/.harness/mcp-control.json (mode 0600) for MCP client configuration
  *  - prompts sent this way still go through the normal permission guard, so
- *    edits and commands keep asking in the Harness window
+ *    edits and commands keep asking in the Tandem window
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -21,10 +21,10 @@ import { HARNESS_DIR } from "../host.ts";
 const PROTOCOL = "2025-06-18";
 
 const TOOLS = [
-  { name: "harness_projects", description: "List the projects open in Harness with their status.", inputSchema: { type: "object", properties: {} } },
+  { name: "harness_projects", description: "List the projects open in Tandem with their status.", inputSchema: { type: "object", properties: {} } },
   {
     name: "harness_prompt",
-    description: "Send a message to the Harness agent in a project and wait for it to finish (or time out). Tool approvals still appear in the Harness window.",
+    description: "Send a message to the Tandem agent in a project and wait for it to finish (or time out). Tool approvals still appear in the Tandem window.",
     inputSchema: {
       type: "object",
       properties: {
@@ -97,10 +97,10 @@ async function callTool(app: App, name: string, args: any) {
         });
       });
       const status = await h.prompt(prompt);
-      if (status !== "started") return text(`Harness is busy; your message was ${status} and will run after the current turn.`);
+      if (status !== "started") return text(`Tandem is busy; your message was ${status} and will run after the current turn.`);
       const outcome = await done;
       const reply = h.lastAssistantText();
-      if (outcome === "timeout") return text(`Still working after ${wait / 1000}s (approvals may be waiting in Harness). Use harness_status / harness_transcript to follow up.\n\nSo far:\n${transcriptText(h.snapshot().messages.slice(before) as any[], 10)}`);
+      if (outcome === "timeout") return text(`Still working after ${wait / 1000}s (approvals may be waiting in Tandem). Use harness_status / harness_transcript to follow up.\n\nSo far:\n${transcriptText(h.snapshot().messages.slice(before) as any[], 10)}`);
       return text(reply || `(${outcome}, no reply)`, outcome === "aborted");
     }
   }
@@ -192,7 +192,7 @@ export class McpControl {
     if (m.id === undefined) return null; // notification (e.g. notifications/initialized)
     try {
       let result: unknown;
-      if (m.method === "initialize") result = { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "harness", version: "0.4.0" }, instructions: "Drive the Harness desktop coding agent: list projects, send prompts, read status and transcripts." };
+      if (m.method === "initialize") result = { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "harness", version: "0.4.0" }, instructions: "Drive the Tandem desktop coding agent: list projects, send prompts, read status and transcripts." };
       else if (m.method === "ping") result = {};
       else if (m.method === "tools/list") result = { tools: TOOLS };
       else if (m.method === "tools/call") result = await callTool(this.app, String(m.params?.name ?? ""), m.params?.arguments ?? {});

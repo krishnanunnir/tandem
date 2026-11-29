@@ -1,10 +1,12 @@
 <div align="center">
 
-# Harness
+<img src="apps/desktop/build/icon.png" alt="" width="96" height="96">
+
+# Tandem
 
 **A fast, secure desktop workspace for AI coding agents.**
 
-Harness wraps the open-source [pi coding agent](https://github.com/earendil-works/pi) in a native desktop app
+Tandem wraps the open-source [pi coding agent](https://github.com/earendil-works/pi) in a native desktop app
 with a permission layer, a Rust sandbox, and a workspace built for reviewing what the agent does.
 
 [![CI](https://github.com/krishnanunnir/Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/krishnanunnir/Harness/actions/workflows/ci.yml)
@@ -13,17 +15,17 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 ![Rust](https://img.shields.io/badge/core-Rust-b7410e)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-<img src="docs/screenshots/hero-dark.png" alt="Harness: a finished agent turn with the Work Panel showing the git diff of src/orders.js" width="100%">
+<img src="docs/screenshots/hero-dark.png" alt="Tandem: a finished agent turn with the Work Panel showing the git diff of src/orders.js" width="100%">
 
 </div>
 
-## Why Harness
+## Why Tandem
 
 - **You stay in control.** Every file edit and shell command passes a permission policy. You see the exact
   diff or command before it runs, and can allow it once, for the session, or for the project.
 - **Sandboxed by default.** File and shell operations run through a small Rust core that confines them to
   your project, strips secrets from the environment and writes an audit log.
-- **Built on pi.** Models, tools, sessions, compaction, skills, extensions and MCP come from pi, so Harness
+- **Built on pi.** Models, tools, sessions, compaction, skills, extensions and MCP come from pi, so Tandem
   works with every provider pi supports and shares sessions and settings with the pi CLI.
 - **Fast.** The core starts in about 3 ms, a permission check takes about 50 µs, and the UI's first load is
   about 100 KB gzipped.
@@ -70,7 +72,7 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 | **Models** | Every pi provider, OAuth sign-in, custom endpoints (Ollama, LM Studio, gateways) with model discovery, per-model settings, thinking levels, and a different model per session. |
 | **Extensions** | MCP servers (shared `mcp.json` with pi). Plugins can add commands, skills, prompts, pi extensions, themes, panels and MCP servers; plugins that run code stay off until you enable them. |
 | **Import** | Continue sessions from Claude Code, Codex and OpenCode. |
-| **Remote** | Optional LAN web UI. Pair a phone or tablet with a QR code or a 6-digit code; no router ports, no tunnel. An optional MCP server lets other agents drive Harness. |
+| **Remote** | Optional LAN web UI. Pair a phone or tablet with a QR code or a 6-digit code; no router ports, no tunnel. An optional MCP server lets other agents drive Tandem. |
 | **Updates** | Automatic updates from GitHub Releases, with Stable and Beta channels. |
 
 ## Install
@@ -195,4 +197,4 @@ builds and publishes signed installers as a draft release.
 
 ## License
 
-[MIT](LICENSE). Harness builds on [pi](https://github.com/earendil-works/pi), which is also MIT-licensed.
+[MIT](LICENSE). Tandem builds on [pi](https://github.com/earendil-works/pi), which is also MIT-licensed.

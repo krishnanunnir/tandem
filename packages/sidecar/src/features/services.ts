@@ -75,7 +75,7 @@ export class Services {
     const env: NodeJS.ProcessEnv = { ...process.env, ...(r.spec.env ?? {}), HARNESS_PLUGIN_ID: r.pluginId, HARNESS_SERVICE_ID: r.spec.id };
     delete env.HARNESS_CRED_KEY;
     delete env.ELECTRON_RUN_AS_NODE;
-    // "node" means the runtime Harness itself runs on (works in the packaged app without Node on PATH).
+    // "node" means the runtime Tandem itself runs on (works in the packaged app without Node on PATH).
     let command = r.spec.command;
     if (command === "node") {
       command = process.execPath;

@@ -2,7 +2,7 @@
  * MCP servers through pi's built-in MCP extension. Configuration lives in pi's
  * standard files (user `~/.pi/agent/mcp.json`, project `.pi/mcp.json`), so it is
  * shared with the pi CLI and uses the same format as Claude Desktop / Cursor.
- * Every MCP tool call still goes through the Harness permission guard.
+ * Every MCP tool call still goes through the Tandem permission guard.
  */
 
 import fs from "node:fs";

@@ -5,9 +5,9 @@ import { call } from "./transport";
 import type { Mode, ModelsList, State } from "./types";
 
 export const MODE_INFO: Record<Mode, { label: string; icon: string; desc: string }> = {
-  ask: { label: "Ask before edits", icon: "shield", desc: "Reads run freely inside the project. Harness asks before editing files or running commands." },
+  ask: { label: "Ask before edits", icon: "shield", desc: "Reads run freely inside the project. Tandem asks before editing files or running commands." },
   acceptEdits: { label: "Accept edits", icon: "edit", desc: "File edits inside the project run automatically. Commands still ask." },
-  plan: { label: "Plan mode", icon: "plan", desc: "Read-only. Harness investigates and proposes a plan for you to approve before anything changes." },
+  plan: { label: "Plan mode", icon: "plan", desc: "Read-only. Tandem investigates and proposes a plan for you to approve before anything changes." },
   bypass: { label: "Bypass permissions", icon: "bolt", desc: "Everything runs without asking. Use only in a sandbox or a throwaway checkout." },
 };
 export const MODE_ORDER: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
@@ -96,7 +96,7 @@ export async function newSession() {
   const ps = app.active;
   if (!ps) return;
   if (ps.getSnapshot().busy) {
-    if (!confirm("Harness is still working. Stop it and start a new session?")) return;
+    if (!confirm("Tandem is still working. Stop it and start a new session?")) return;
     await pcall("abort").catch(() => {});
   }
   const st = await act<State>("session.new");
@@ -109,7 +109,7 @@ export async function openSession(path: string) {
   const v = ps.getSnapshot();
   if (path === v.state?.sessionFile) return;
   if (v.busy) {
-    if (!confirm("Harness is still working. Stop it and switch sessions?")) return;
+    if (!confirm("Tandem is still working. Stop it and switch sessions?")) return;
     await pcall("abort").catch(() => {});
   }
   const st = await act<State>("session.open", { path });

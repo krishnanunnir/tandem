@@ -1,6 +1,6 @@
 /**
  * Goal mode: an objective plus acceptance criteria. The agent works in rounds;
- * it reports which criteria are met through the `goal_report` tool, and Harness
+ * it reports which criteria are met through the `goal_report` tool, and Tandem
  * keeps it going (up to maxRounds) until every criterion is met or it stops.
  */
 

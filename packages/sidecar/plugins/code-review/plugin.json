@@ -3,7 +3,7 @@
   "name": "Code review",
   "version": "1.0.0",
   "description": "Review uncommitted changes for bugs, plus a security-review skill the agent loads when relevant.",
-  "author": "Harness",
+  "author": "Tandem",
   "contributes": {
     "commands": [
       { "name": "review", "description": "Review uncommitted changes for bugs", "prompt": "Review my uncommitted changes (run `git diff` and `git diff --cached`). Look for correctness bugs, missing edge cases, and broken error handling. Report findings ranked by severity with file:line references. Do not change any files." },

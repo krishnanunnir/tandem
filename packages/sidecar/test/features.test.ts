@@ -11,7 +11,7 @@ process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
 process.env.HARNESS_HOME = path.join(base, "harness");
 process.env.PI_OFFLINE = "1";
 // CI runners have no git identity; git.commit uses whatever the user's git config provides.
-process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Harness Test";
+process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = "Tandem Test";
 process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = "test@harness.invalid";
 // Don't fall back to ambient cloud credentials on the machine running the tests.
 for (const k of Object.keys(process.env)) if (/^(AWS_|AZURE_|GOOGLE_APPLICATION|ANTHROPIC_|OPENAI_)/.test(k)) delete process.env[k];

@@ -86,9 +86,9 @@ button:disabled { cursor: default; }
 /* ---- sidebar: projects + sessions --------------------------------- */
 .sb-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 10px 12px; min-height: 0; }
 .sb-section { display: flex; align-items: center; justify-content: space-between; padding: 12px 2px 2px 4px; }
-.sb-sec-h { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--fg-muted); letter-spacing: .01em; padding: 3px 6px 3px 2px; border-radius: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-sec-h { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--fg-faint); letter-spacing: .06em; text-transform: uppercase; padding: 3px 6px 3px 2px; border-radius: 6px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sb-sec-h:not(.static):hover { color: var(--fg); background: var(--bg-hover); }
-.sb-sec-h .faint { font-weight: 500; }
+.sb-sec-h .faint { font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 12px; }
 .sb-sec-h.static { padding-left: 6px; }
 .sb-sec-h .chev { width: 12px; height: 12px; transition: transform .2s var(--ease); }
 .sb-sec-h .chev.open, .ft-row .chev.open { transform: rotate(90deg); }
@@ -307,7 +307,7 @@ select.input { appearance: auto; padding: 6px 8px; }
 .pairing { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
 .pair-card { width: min(420px, 100%); text-align: center; background: var(--bg-raised); border-radius: 20px; box-shadow: var(--shadow-lg); padding: 34px 28px 26px; animation: pop .3s var(--ease) both; }
 .pair-card .spark { width: 34px; height: 34px; color: var(--accent); margin-bottom: 12px; }
-.pair-card h1 { font-family: var(--serif); font-weight: 400; font-size: 28px; margin: 0 0 8px; }
+.pair-card h1 { font-family: var(--display); font-weight: 650; letter-spacing: -0.03em; font-size: 26px; margin: 0 0 8px; }
 .pair-card p { color: var(--fg-muted); font-size: 14px; margin: 0 0 18px; }
 .code-inputs { display: flex; gap: 8px; justify-content: center; margin-bottom: 14px; }
 .code-inputs input { width: 44px; height: 54px; text-align: center; font: 600 24px var(--mono); border: 0.5px solid var(--border-strong); border-radius: 10px; background: var(--bg); outline: none; }

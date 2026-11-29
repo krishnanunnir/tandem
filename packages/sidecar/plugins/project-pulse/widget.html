@@ -8,7 +8,7 @@ button{font:inherit;padding:4px 10px;border-radius:7px;border:1px solid #8f8d856
 <div class="muted" id="pong">Message bus: waiting…</div>
 <p><button id="ping">Ping service</button></p>
 <script>
-// Message bus bridge: the Harness window relays {type:"harness.bus"} messages in and publishes {type:"harness.publish"} out.
+// Message bus bridge: the Tandem window relays {type:"harness.bus"} messages in and publishes {type:"harness.publish"} out.
 addEventListener("message", (e) => {
   const m = e.data || {};
   if (m.type !== "harness.bus") return;

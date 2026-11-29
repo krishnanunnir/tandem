@@ -85,7 +85,7 @@ export function GoalModal({ initial, onClose }: { initial?: GoalState | null; on
   return (
     <Modal onClose={onClose} label="Set a goal" className="form-modal">
       <h2>Work toward a goal</h2>
-      <div className="sub">Harness keeps working in rounds, checking each acceptance criterion, until they're all met or it runs out of rounds.</div>
+      <div className="sub">Tandem keeps working in rounds, checking each acceptance criterion, until they're all met or it runs out of rounds.</div>
       <label className="field">
         <span>Objective</span>
         <textarea className="input" rows={3} autoFocus value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="e.g. Add a dark mode toggle to the settings page" />

@@ -121,7 +121,7 @@ export function App() {
         <div className="backdrop" onClick={() => toggleSidebar(true)} />
         <main className={cx("main", empty && "empty")}>
           <Topbar view={view} onSidebar={() => toggleSidebar(false)} onPanel={() => setPanelState(!panel.open)} panelOpen={panel.open} />
-          {conn === "down" && <div className="conn-lost">Reconnecting to Harness…</div>}
+          {conn === "down" && <div className="conn-lost">Reconnecting to Tandem…</div>}
           <Banners view={view} />
           {!ready || !view.loaded ? (
             <div className="scroll-wrap">
@@ -162,7 +162,7 @@ function NoProject() {
   return (
     <div className="hero">
       <h1>Open a project</h1>
-      <p>Pick a folder to start working with Harness.</p>
+      <p>Pick a folder to start working with Tandem.</p>
       <p style={{ marginTop: 14 }}>
         <button className="btn primary" onClick={() => openFolder()}>
           Open folder…

@@ -48,7 +48,7 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
       return fauxAssistantMessage([
         fauxText("Now I'll record what I found in a notes file."),
         fauxToolCall("write", {
-          path: "HARNESS_NOTES.md",
+          path: "NOTES.md",
           content: "# Project notes\n\n- Explored the top-level layout\n- Searched for TODO markers\n- Next: pick one TODO and fix it with a test\n",
         }),
       ], { stopReason: "toolUse" });
@@ -56,14 +56,14 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
     if (step === 3) {
       return fauxAssistantMessage([
         fauxText("Let me double-check the result."),
-        fauxToolCall("bash", { command: "wc -l HARNESS_NOTES.md && git status --short 2>/dev/null | head -5" }),
+        fauxToolCall("bash", { command: "wc -l NOTES.md && git status --short 2>/dev/null | head -5" }),
       ], { stopReason: "toolUse" });
     }
     return fauxAssistantMessage([
       fauxText(
         "Done. Here's a summary of what I did:\n\n" +
-        "### Steps\n1. Listed the project root\n2. Searched for `TODO` markers\n3. Wrote **`HARNESS_NOTES.md`** with findings\n4. Verified it with a quick shell command\n\n" +
-        "```bash\nwc -l HARNESS_NOTES.md\n```\n\n" +
+        "### Steps\n1. Listed the project root\n2. Searched for `TODO` markers\n3. Wrote **`NOTES.md`** with findings\n4. Verified it with a quick shell command\n\n" +
+        "```bash\nwc -l NOTES.md\n```\n\n" +
         "| Tool | Purpose |\n|---|---|\n| `ls` | layout |\n| `grep` | find TODOs |\n| `write` | save notes |\n| `bash` | verify |\n\n" +
         "Want me to pick one of the TODOs and fix it?",
       ),

@@ -11,7 +11,7 @@ export default function UpdateBanner() {
   return (
     <div className="update-banner" role="status">
       <Icon name="download" />
-      <span>Harness {version} is ready to install.</span>
+      <span>Tandem {version} is ready to install.</span>
       <button className="btn-sm primary" onClick={() => desktop.installUpdate()}>Restart to update</button>
       <button className="icon-btn" aria-label="Later" onClick={() => setVersion(null)}>
         <Icon name="x" />

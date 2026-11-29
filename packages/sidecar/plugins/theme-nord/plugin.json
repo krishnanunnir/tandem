@@ -1,2 +1,2 @@
-{ "id": "theme-nord", "name": "Nord theme", "version": "1.0.0", "description": "Cool arctic blue theme.", "author": "Harness",
+{ "id": "theme-nord", "name": "Nord theme", "version": "1.0.0", "description": "Cool arctic blue theme.", "author": "Tandem",
   "contributes": { "themes": [ { "id": "nord", "name": "Nord", "css": "nord.css", "dark": true } ] } }

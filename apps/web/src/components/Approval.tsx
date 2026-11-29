@@ -21,7 +21,7 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
       o.push(["session", req.rule.key === "tool:edits" ? "Yes, and auto-accept edits for this session" : `Yes, and don't ask again for ${req.rule.label} this session`]);
       if (req.rule.key !== "tool:edits") o.push(["project", `Yes, and always allow ${req.rule.label} in this project`]);
     }
-    o.push(["deny", "No, and tell Harness what to do differently"]);
+    o.push(["deny", "No, and tell Tandem what to do differently"]);
     return o;
   }, [req.rule]);
 

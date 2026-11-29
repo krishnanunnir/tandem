@@ -1,4 +1,4 @@
-//! Harness host core: permission-policy evaluation, project path enforcement, sandboxed
+//! Tandem host core: permission-policy evaluation, project path enforcement, sandboxed
 //! fs/exec, rule persistence and an audit log, served as NDJSON over stdio.
 //!
 //! - startup line: `{"ready":true,"version":"…"}`

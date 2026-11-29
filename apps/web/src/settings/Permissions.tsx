@@ -99,7 +99,7 @@ export function PermissionsPane({ view }: { view: ProjectView }) {
       )}
       <h3>Always protected</h3>
       <p className="muted">
-        Except in bypass mode, Harness always asks before touching files outside <code>{st?.cwd ?? "the project"}</code> (including through symlinks) and before writing <code>.git</code>, <code>.env*</code>, SSH keys and credential files — even if a tool is set to <b>allow</b>. Risky shell commands (force deletes, <code>sudo</code>, piping downloads into a shell, force pushes) can never be always-allowed, and compound commands never match a saved rule.
+        Except in bypass mode, Tandem always asks before touching files outside <code>{st?.cwd ?? "the project"}</code> (including through symlinks) and before writing <code>.git</code>, <code>.env*</code>, SSH keys and credential files — even if a tool is set to <b>allow</b>. Risky shell commands (force deletes, <code>sudo</code>, piping downloads into a shell, force pushes) can never be always-allowed, and compound commands never match a saved rule.
       </p>
     </>
   );

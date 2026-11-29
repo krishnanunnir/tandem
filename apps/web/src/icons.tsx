@@ -1,7 +1,8 @@
 /** Small stroke icon set drawn on a 24px grid (ported from the legacy UI). */
 
 const ICONS: Record<string, string> = {
-  spark: '<g fill="currentColor"><path d="M12 1.6c.5 0 .9.4.95.9l.55 6.1 3.9-4.7a.95.95 0 0 1 1.5 1.15l-3.2 5.2 5.9-1.6a.95.95 0 0 1 .5 1.83l-5.8 1.55 5.8 1.55a.95.95 0 0 1-.5 1.83l-5.9-1.6 3.2 5.2a.95.95 0 0 1-1.5 1.15l-3.9-4.7-.55 6.1a.95.95 0 0 1-1.9 0l-.55-6.1-3.9 4.7a.95.95 0 0 1-1.5-1.15l3.2-5.2-5.9 1.6a.95.95 0 0 1-.5-1.83l5.8-1.55-5.8-1.55a.95.95 0 0 1 .5-1.83l5.9 1.6-3.2-5.2a.95.95 0 0 1 1.5-1.15l3.9 4.7.55-6.1c.05-.5.45-.9.95-.9z"/></g>',
+  // The Tandem mark: two linked rings (you and the agent), the overlap cut out.
+  spark: '<path fill="currentColor" fill-rule="evenodd" d="M1.8 12a6.6 6.6 0 1 0 13.2 0a6.6 6.6 0 1 0 -13.2 0zM9 12a6.6 6.6 0 1 0 13.2 0a6.6 6.6 0 1 0 -13.2 0z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   panelRight: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>',

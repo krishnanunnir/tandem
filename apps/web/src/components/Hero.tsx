@@ -12,7 +12,9 @@ export function Hero({ state }: { state: State | null }) {
   const noModel = state && !state.model;
   return (
     <div className="hero">
-      <Icon name="spark" className="spark" />
+      <span className="mark-badge">
+        <Icon name="spark" className="spark" />
+      </span>
       <h1>{greeting()}</h1>
       <p>
         {noModel ? (

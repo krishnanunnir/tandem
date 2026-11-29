@@ -12,7 +12,7 @@
  *   contributes.mcpServers  MCP servers, active while the plugin is enabled
  *
  * Installed plugins live in ~/.harness/plugins/<id>. The marketplace lists the
- * plugins bundled with Harness plus an optional remote index (setting
+ * plugins bundled with Tandem plus an optional remote index (setting
  * `plugins.indexUrl`, a JSON array of {id, name, description, source}).
  */
 

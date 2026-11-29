@@ -239,7 +239,7 @@ fn override_table_persists_and_clears() {
     assert_eq!(saved, json!({"tools": {"bash": "deny"}}));
     let c2 = core(&t);
     assert_eq!(c2.call("policy.get", &json!({})).unwrap(), json!({"tools": {"bash": "deny"}}));
-    assert_eq!(eval(&c2, "bash", json!({"command": "ls"}), "ask"), json!({"action": "deny", "reason": "The bash tool is disabled in Harness settings."}));
+    assert_eq!(eval(&c2, "bash", json!({"command": "ls"}), "ask"), json!({"action": "deny", "reason": "The bash tool is disabled in Tandem settings."}));
     c2.call("policy.setTool", &json!({"tool": "bash", "action": null})).unwrap();
     assert_eq!(core(&t).call("policy.get", &json!({})).unwrap(), json!({"tools": {}}));
     // c saw c2's change on disk (the file is shared, so it is reloaded when it changes).

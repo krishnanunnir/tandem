@@ -17,7 +17,7 @@ const pkg: { version: string } = typeof __HARNESS_SIDECAR_VERSION__ === "string"
   ? { version: __HARNESS_SIDECAR_VERSION__ }
   : JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
 
-const HELP = `Harness ${pkg.version} — a local desktop-style workspace for the pi coding agent
+const HELP = `Tandem ${pkg.version} — a local desktop-style workspace for the pi coding agent
 
 Usage: harness [folder] [options]
 
@@ -127,7 +127,7 @@ async function main() {
   const url = `http://127.0.0.1:${port}/`;
   const host = await app.host();
   const st = host.state();
-  console.log(`\n  Harness ${pkg.version}  ·  ${st.project}${st.branch ? `  ·  ${st.branch}` : ""}`);
+  console.log(`\n  Tandem ${pkg.version}  ·  ${st.project}${st.branch ? `  ·  ${st.branch}` : ""}`);
   console.log(`  ${url}`);
   console.log(`  model: ${st.model ? `${st.model.provider}/${st.model.id}` : "none configured — add an API key in Settings"}\n`);
   if (o.open && !process.env.HARNESS_NO_OPEN) openUrl(url, o.app);

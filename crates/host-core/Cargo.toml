@@ -2,7 +2,7 @@
 name = "host-core"
 version = "0.1.0"
 edition = "2021"
-description = "Harness host core: permission policy, project path enforcement, sandboxed fs/exec, rule persistence and audit log"
+description = "Tandem host core: permission policy, project path enforcement, sandboxed fs/exec, rule persistence and audit log"
 license = "MIT"
 publish = false
 
