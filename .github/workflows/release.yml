@@ -29,11 +29,20 @@ jobs:
           node-version: 22.19.x
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - run: npm ci
       - run: npm run build
+      - name: Universal host-core (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build -p host-core --release --target aarch64-apple-darwin
+          cargo build -p host-core --release --target x86_64-apple-darwin
+          lipo -create -output target/release/host-core \
+            target/aarch64-apple-darwin/release/host-core target/x86_64-apple-darwin/release/host-core
       - name: Package and publish
         working-directory: apps/desktop
-        run: npx electron-builder --publish always
+        run: npx electron-builder --publish always ${{ runner.os == 'macOS' && '--arm64 --x64' || '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || secrets.CSC_LINK }}

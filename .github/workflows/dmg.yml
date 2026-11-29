@@ -1,0 +1,57 @@
+name: Build macOS DMG
+
+# Run from the Actions tab (or the API) to build Tandem's macOS disk images without
+# publishing a release. The DMGs are attached to the run as an artifact.
+#
+# Signed and notarized when these secrets exist, unsigned otherwise:
+#   CSC_LINK, CSC_KEY_PASSWORD (Developer ID .p12, base64),
+#   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+
+on:
+  workflow_dispatch:
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.x
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: npm ci
+      - run: npm run build
+      # One universal host-core so both the Apple silicon and the Intel app run it natively.
+      - name: Universal host-core
+        run: |
+          cargo build -p host-core --release --target aarch64-apple-darwin
+          cargo build -p host-core --release --target x86_64-apple-darwin
+          lipo -create -output target/release/host-core \
+            target/aarch64-apple-darwin/release/host-core target/x86_64-apple-darwin/release/host-core
+          lipo -info target/release/host-core
+      - name: Package
+        working-directory: apps/desktop
+        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
+      - name: Check the app starts
+        run: |
+          dmg=$(ls apps/desktop/release/*arm64*.dmg | head -1)
+          hdiutil attach "$dmg" -nobrowse -mountpoint /tmp/tandem
+          ls /tmp/tandem
+          file /tmp/tandem/Tandem.app/Contents/Resources/bin/host-core
+          echo '{"id":1,"method":"ping"}' | /tmp/tandem/Tandem.app/Contents/Resources/bin/host-core | grep -q '"ok":true'
+          hdiutil detach /tmp/tandem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tandem-macOS-dmg
+          path: apps/desktop/release/*.dmg
+          if-no-files-found: error
