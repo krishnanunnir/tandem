@@ -53,6 +53,7 @@ export function projectResources(cwd: string): string[] {
   for (const f of ["settings.json", "mcp.json", "extensions", "skills", "prompts", "themes", "SYSTEM.md", "APPEND_SYSTEM.md"]) {
     if (fs.existsSync(path.join(pi, f))) found.push(".pi/" + f);
   }
+  if (fs.existsSync(path.join(cwd, ".claude", "skills"))) found.push(".claude/skills");
   for (let dir = cwd; ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, ".agents", "skills"))) {
       found.push(path.relative(cwd, path.join(dir, ".agents", "skills")) || ".agents/skills");
@@ -61,6 +62,12 @@ export function projectResources(cwd: string): string[] {
     if (path.dirname(dir) === dir) break;
   }
   return found;
+}
+
+/** Drops the project's .claude/skills until the project is trusted (pi gates its own project skills itself). */
+export function trustedSkills(cwd: string, trusted: boolean, r: { skills: any[]; diagnostics: any[] }) {
+  const dir = path.join(path.resolve(cwd), ".claude") + path.sep;
+  return trusted ? r : { ...r, skills: r.skills.filter((s) => !path.resolve(s.filePath).startsWith(dir)) };
 }
 
 export const HARNESS_DIR = process.env.HARNESS_HOME || path.join(os.homedir(), ".harness");
@@ -142,10 +149,19 @@ function slimDetails(details: any): any {
 }
 
 /** Convert a pi AgentMessage into the small shape the UI renders. */
+/** A skill the user ran shows as they typed it, `/name args`, not as the instructions pi put in its place. */
+export function skillCommand(text: string) {
+  const name = /^<skill name="([^"]+)" location="[^"]*">\n/.exec(text)?.[1];
+  if (!name) return text;
+  const end = text.indexOf("\n</skill>");
+  const args = end < 0 ? "" : text.slice(end + 9).trim();
+  return `/${name}${args ? " " + args : ""}`;
+}
+
 export function wireMessage(m: any): Record<string, unknown> | undefined {
   switch (m?.role) {
     case "user":
-      return { role: "user", text: textOf(m.content), images: Array.isArray(m.content) ? m.content.filter((b: any) => b.type === "image").length : 0, ts: m.timestamp };
+      return { role: "user", text: skillCommand(textOf(m.content)), images: Array.isArray(m.content) ? m.content.filter((b: any) => b.type === "image").length : 0, ts: m.timestamp };
     case "assistant":
       return {
         role: "assistant",
@@ -264,6 +280,7 @@ export class Host {
         modelRuntime,
         resourceLoaderOptions: {
           additionalSkillPaths: res.skills,
+          skillsOverride: (r: any) => trustedSkills(cwd, host.trusted, r),
           additionalPromptTemplatePaths: res.prompts,
           additionalExtensionPaths: res.extensions,
           additionalThemePaths: res.themes,
@@ -504,6 +521,9 @@ export class Host {
   async prompt(text: string, as?: "steer" | "followUp", rawImages?: unknown[]) {
     const s = this.session;
     const images = cleanImages(rawImages);
+    // Claude Code runs a skill as /name; pi spells it /skill:name.
+    const cmd = /^\/([^\s:/]+)/.exec(text)?.[1];
+    if (cmd && s.resourceLoader.getSkills().skills.some((k) => k.name === cmd)) text = "/skill:" + text.slice(1);
     if (this.running || s.isStreaming || s.isCompacting) {
       if (as === "steer") return s.steer(text, images);
       return s.followUp(text, images);
@@ -761,7 +781,7 @@ export class Host {
           path: s.path,
           id: s.id,
           name: s.name,
-          title: (s.name || s.firstMessage || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
+          title: (s.name || skillCommand(s.firstMessage ?? "") || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
           created: +new Date(s.created),
           modified: +new Date(s.modified),
           messages: s.messageCount,

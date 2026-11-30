@@ -4,7 +4,7 @@ import { MODE_INFO, approve, compact, cycleMode, newSession, onUi, openSettings,
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import { toggleTheme } from "../theme";
-import { cx, storage } from "../util";
+import { cx, skillCommands, storage } from "../util";
 import { composer } from "./composerApi";
 import { ContextPopover, ContextRing, FolderButton, ModePopover, ModelPopover } from "./Pickers";
 
@@ -12,6 +12,7 @@ export interface Command {
   cmd: string;
   desc: string;
   arg?: boolean;
+  skill?: boolean;
   run: (arg: string) => void;
 }
 
@@ -93,6 +94,8 @@ export function Composer({ view }: { view: ProjectView }) {
   const [drag, setDrag] = useState(false);
   const [narrow, setNarrow] = useState(() => innerWidth < 600);
   const mentionSeq = useRef(0);
+  const skills = useRef(st?.skills);
+  skills.current = st?.skills;
   const file = useRef<HTMLInputElement>(null);
   const modelBtn = useRef<HTMLButtonElement>(null);
 
@@ -136,7 +139,8 @@ export function Composer({ view }: { view: ProjectView }) {
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
     if (slash) {
       const f = slash[1].toLowerCase();
-      const items = COMMANDS.filter((c) => c.cmd.slice(1).startsWith(f));
+      const all: Command[] = [...COMMANDS, ...skillCommands(skills.current, COMMANDS.map((c) => c.cmd), (t) => sendText(t))];
+      const items = all.filter((c) => c.cmd.slice(1).startsWith(f));
       setMenu(items.length ? { kind: "cmd", items, sel: 0 } : null);
     } else if (at) {
       const seq = ++mentionSeq.current;
@@ -277,6 +281,7 @@ export function Composer({ view }: { view: ProjectView }) {
                   >
                     <span className="cmd">{c.cmd}</span>
                     <span className="desc">{c.desc}</span>
+                    {c.skill && <span className="tag">skill</span>}
                   </button>
                 ))
               : menu.items.map((f, k) => (

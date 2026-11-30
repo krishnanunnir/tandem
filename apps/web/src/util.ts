@@ -115,3 +115,10 @@ export function shortPath(p: string) {
   const parts = (p || "").split(/[\\/]/).filter(Boolean);
   return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : p;
 }
+
+/** Skills as composer commands. `/name args` goes to the agent, which runs the skill; a built-in command wins a name clash. */
+export function skillCommands(skills: { name: string; description: string }[] | undefined, taken: string[], send: (text: string) => void) {
+  return (skills ?? [])
+    .filter((s) => !taken.includes("/" + s.name))
+    .map((s) => ({ cmd: "/" + s.name, desc: s.description, arg: true, skill: true, run: (a: string) => send(a ? `/${s.name} ${a}` : `/${s.name}`) }));
+}

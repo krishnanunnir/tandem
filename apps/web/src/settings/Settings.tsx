@@ -6,7 +6,7 @@ import { cx } from "../util";
 import { SETTINGS_TABS } from "./tabs";
 import { ModelsPane } from "./Models";
 import { PermissionsPane } from "./Permissions";
-import { McpPane } from "./Extensions";
+import { McpPane, SkillsPane } from "./Extensions";
 import { ArchivedPane } from "./Archived";
 import { AppearancePane, ProjectPane, ShortcutsPane } from "./Project";
 
@@ -33,6 +33,7 @@ export default function Settings({ tab, focus, view, onClose }: { tab?: string; 
           {cur === "models" && <ModelsPane focus={focus} />}
           {cur === "permissions" && <PermissionsPane view={view} />}
           {cur === "mcp" && <McpPane view={view} />}
+          {cur === "skills" && <SkillsPane view={view} />}
           {cur === "project" && <ProjectPane view={view} />}
           {cur === "archived" && <ArchivedPane view={view} onClose={onClose} />}
           {cur === "appearance" && <AppearancePane />}

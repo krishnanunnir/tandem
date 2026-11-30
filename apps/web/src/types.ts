@@ -48,6 +48,8 @@ export interface State {
   autoCompaction?: boolean;
   modelError?: string | null;
   interrupted?: boolean | { reason?: string } | null;
+  /** Skills from ~/.claude/skills, the project's .claude/skills and pi's skill folders; run as /name. */
+  skills?: { name: string; description: string; path: string; scope: "user" | "project"; userOnly?: boolean }[];
   /** Set when this is a live child session started by a parent session's agent. */
   child?: { parentId: string; title: string; reportBack?: boolean; side?: boolean };
 }

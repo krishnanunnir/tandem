@@ -585,7 +585,8 @@ svg { flex: none; }
 }
 .menu-i.sel { background: var(--bg-hover); }
 .menu-i .cmd { font-family: var(--mono); font-size: 13px; color: var(--fg); min-width: 92px; }
-.menu-i .desc { color: var(--fg-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu-i .desc { color: var(--fg-muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.menu-i .tag { margin-left: auto; flex: none; }
 
 /* Jump to latest */
 .jump {

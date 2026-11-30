@@ -6,6 +6,7 @@ import type { App } from "../app.ts";
 import { CHILD_TOOLS, childState, childTools, registerChildren } from "./children.ts";
 import { mcpExtensions, registerMcp } from "./mcp.ts";
 import { registerProviders } from "./providers.ts";
+import { claudeSkillDirs, skillsExtension, skillState, skillTool } from "./skills.ts";
 import { agentTool, registerSubagents } from "./subagents.ts";
 import { registerWorkspace } from "./workspace.ts";
 
@@ -21,9 +22,9 @@ export function installFeatures(app: App) {
     registerChildren();
   }
   app.features = {
-    extensionFactories: () => mcpExtensions(),
-    customTools: (h) => [agentTool(h), ...childTools(app, h)],
-    resources: () => ({ defaultTools: ["Agent", ...CHILD_TOOLS] }),
-    state: childState,
+    extensionFactories: () => [...mcpExtensions(), skillsExtension()],
+    customTools: (h) => [agentTool(h), skillTool(h), ...childTools(app, h)],
+    resources: (h) => ({ skills: claudeSkillDirs(h.cwd), defaultTools: ["Agent", "Skill", ...CHILD_TOOLS] }),
+    state: (h) => ({ ...childState(h), ...skillState(h) }),
   };
 }

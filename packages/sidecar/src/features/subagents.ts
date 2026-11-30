@@ -25,7 +25,8 @@ import { Type } from "typebox";
 import { ApiError, registerMethod } from "../api.ts";
 import type { Params } from "../api.ts";
 import type { App } from "../app.ts";
-import { DEFAULT_TOOLS } from "../host.ts";
+import { DEFAULT_TOOLS, trustedSkills } from "../host.ts";
+import { claudeSkillDirs } from "./skills.ts";
 import { PLAN_PROMPT } from "../guard.ts";
 import type { Mode } from "../guard.ts";
 import type { Host } from "../host.ts";
@@ -300,6 +301,8 @@ export async function runChild(host: Host, o: ChildOptions): Promise<ChildResult
     cwd,
     agentDir: host.agentDir,
     systemPromptOverride: () => systemPrompt,
+    additionalSkillPaths: claudeSkillDirs(cwd),
+    skillsOverride: (r: any) => trustedSkills(cwd, host.projectTrusted, r),
     ...(def?.omitClaudeMd ? { agentsFilesOverride: () => ({ agentsFiles: [] }) } : {}),
     extensionFactories,
   } as any);

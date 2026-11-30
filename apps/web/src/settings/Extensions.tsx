@@ -8,6 +8,36 @@ import { Switch } from "../components/common";
 import { useCall } from "./useCall";
 import { Unavailable } from "./Settings";
 
+// ------------------------------------------------------------------ Skills
+
+export function SkillsPane({ view }: { view: ProjectView }) {
+  const skills = view.state?.skills;
+  const trust = view.state?.trust;
+  return (
+    <>
+      <h3>Skills</h3>
+      <p className="muted" style={{ margin: "0 0 8px" }}>
+        A skill is a folder with a <code>SKILL.md</code>. The agent loads one when a task fits its description; run one yourself by typing <code>/name</code> in the composer, with arguments after it. User skills live in <code>~/.claude/skills</code> (and pi's <code>~/.pi/agent/skills</code>); project skills in <code>.claude/skills</code> load only for trusted projects.
+      </p>
+      {trust?.needed && !trust.trusted && <p className="muted small">This project is not trusted, so its skills are not loaded.</p>}
+      {!skills && <Unavailable what="Skills" />}
+      {skills?.length === 0 && <p className="muted">No skills found.</p>}
+      {skills?.map((s) => (
+        <div className="ext-row" key={s.path}>
+          <div className="nm">
+            <div>
+              /{s.name} <span className="tag">{s.scope}</span>
+              {s.userOnly && <span className="tag" title="disable-model-invocation: only you can run it">manual</span>}
+            </div>
+            <div className="small clamp2" title={s.description}>{s.description}</div>
+            <div className="st mono">{s.path}</div>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
 // ------------------------------------------------------------------ MCP
 
 interface McpServer {

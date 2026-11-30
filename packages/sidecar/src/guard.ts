@@ -24,7 +24,7 @@ import { realpath, writeFileAtomic } from "./fsutil.ts";
 export type Mode = "ask" | "acceptEdits" | "plan" | "bypass";
 export const MODES: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
 
-export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "Skill"]);
 /** Like Claude Code: delegating never asks, since each agent's own tool calls go through this guard. Starting a session still asks. */
 // start_session decides itself: an offer always asks the user (in every mode), user_asked starts at once.
 export const DELEGATION_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"]);
@@ -397,8 +397,8 @@ export class Guard {
       const local = this.evaluate(toolName, input, mode);
       if (local.action === "allow" && local.reason === READ_ONLY_BASH) v = local;
     }
-    // A core built before DELEGATION_TOOLS asks for them; the local policy (with the user's overrides) decides instead.
-    if (this.core && DELEGATION_TOOLS.has(toolName) && v.action === "ask") v = this.evaluate(toolName, input, mode);
+    // A core built before DELEGATION_TOOLS (or Skill) asks for them; the local policy (with the user's overrides) decides instead.
+    if (this.core && (DELEGATION_TOOLS.has(toolName) || toolName === "Skill") && v.action === "ask") v = this.evaluate(toolName, input, mode);
     const outside = toolPaths(input).map((p) => realResolve(this.cwd, p)).filter((p) => !isInside(this.root, p));
     if (v.action === "allow") {
       // Read-only access allowed by a folder rule still needs a grant for the sandboxed ops.
