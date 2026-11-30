@@ -213,7 +213,7 @@ test("LAN: pairing code exchanges for a device token; wrong codes lock out", asy
   await call("lan.disable");
 });
 
-test("rename a session that is not open", async () => {
+test("rename a session that is not open; sidebar sections", async () => {
   // Each App has its own model runtime: register the scripted model here too.
   const app2 = await App.create({ offline: true, storeFile: path.join(base, "state2.json"), setupModels: (rt: any) => {
     rt.registerNativeProvider(faux.provider);
@@ -234,6 +234,34 @@ test("rename a session that is not open", async () => {
     const after = (await call2("sessions.list")).find((s: any) => s.path === first);
     assert.equal(after?.name, "Renamed elsewhere");
     await assert.rejects(call2("session.rename", { path: "/etc/passwd", name: "x" }), /unknown session/);
+
+    // Sections: create, rename, reorder, file a session, delete.
+    assert.deepEqual(await call2("sections.list"), []);
+    await call2("sections.create", { name: "  Bugs  " });
+    let secs = await call2("sections.create", { name: "Ideas" });
+    assert.deepEqual(secs.map((x: any) => x.name), ["Bugs", "Ideas"]);
+    const [bugs, ideas] = secs.map((x: any) => x.id);
+    await assert.rejects(call2("sections.create", { name: "   " }), /name is required/);
+    secs = await call2("sections.rename", { id: ideas, name: "Later" });
+    assert.equal(secs[1].name, "Later");
+    secs = await call2("sections.reorder", { ids: [ideas, bugs] });
+    assert.deepEqual(secs.map((x: any) => x.id), [ideas, bugs]);
+    await assert.rejects(call2("sections.reorder", { ids: [ideas] }), /every section/);
+    await call2("session.flags", { path: first, pinned: true });
+    let list = await call2("session.flags", { path: first, section: bugs });
+    let s = list.find((x: any) => x.path === first);
+    assert.equal(s.section, bugs);
+    assert.equal(s.pinned, true); // other flags are left alone
+    await assert.rejects(call2("session.flags", { path: first, section: "nope" }), /unknown section/);
+    list = await call2("session.flags", { path: first, section: null });
+    assert.equal(list.find((x: any) => x.path === first).section, undefined);
+    await call2("session.flags", { path: first, section: ideas });
+    secs = await call2("sections.delete", { id: ideas });
+    assert.deepEqual(secs.map((x: any) => x.id), [bugs]);
+    s = (await call2("sessions.list")).find((x: any) => x.path === first);
+    assert.equal(s.section, undefined); // back to the date groups
+    app2.store.flush();
+    assert.deepEqual((Object.values(JSON.parse(fs.readFileSync(path.join(base, "state2.json"), "utf8")).sections)[0] as any[]).map((x: any) => x.name), ["Bugs"]);
   } finally {
     await app2.dispose();
   }

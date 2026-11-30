@@ -121,6 +121,18 @@ button:disabled { cursor: default; }
 .sb-search .clear svg { position: static; transform: none; width: 12px; height: 12px; }
 .sb-sessions { display: flex; flex-direction: column; gap: 1px; }
 .sb-group { padding: 12px 10px 3px; }
+.sb-zone { display: flex; flex-direction: column; gap: 1px; border-radius: 9px; transition: background .12s, box-shadow .12s; }
+.sb-zone.has-sections { min-height: 30px; }
+.sb-zone.drop-into { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-ring); }
+.sb-zone.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.sb-zone.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.sb-sec-row { margin-top: 6px; }
+.sb-sec-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 5px 6px; font-size: 12.5px; font-weight: 600; color: var(--fg-muted); text-align: left; cursor: grab; }
+.sb-sec-name .chev { width: 12px; height: 12px; flex: none; color: var(--fg-faint); transition: transform .2s var(--ease); }
+.sb-sec-name .chev.open { transform: rotate(90deg); }
+.sb-sec-name .st { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-sec-name .n { font-size: 11.5px; font-weight: 500; color: var(--fg-faint); }
+.sb-drop-hint { font-size: 12px; color: var(--fg-faint); padding: 3px 10px 7px 25px; }
 .sb-row .sb-session { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; background: none !important; }
 .sb-row.active { background: var(--bg-active); }
 .sb-row.active::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2.5px; border-radius: 2px; background: var(--accent); }
