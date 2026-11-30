@@ -66,6 +66,15 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
         ], { stopReason: "toolUse" })
         : fauxAssistantMessage("The Explore agent reported back; the background agent will notify me when it is done.");
     }
+    if (/\bdiagram\b/.test(ask)) {
+      const mark = '<svg width="96" height="96" viewBox="0 0 64 64">\n  <rect width="64" height="64" rx="14" fill="#14161a"/>\n  <path d="M16 20 L32 48 L48 20" fill="none" stroke="#ff7a45" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>\n</svg>';
+      return step === 0
+        ? fauxAssistantMessage([fauxToolCall("write", { path: "demo-mark.svg", content: mark + "\n" })], { stopReason: "toolUse" })
+        : fauxAssistantMessage(
+            "An SVG inline:\n\n```svg\n" + mark + "\n```\n\nA flow as Mermaid:\n\n```mermaid\nflowchart LR\n  A[Prompt] --> B{Tool call?}\n  B -- yes --> C[Run tool] --> A\n  B -- no --> D[Reply]\n```\n\n" +
+            "And the file I just wrote: ![V mark](demo-mark.svg)",
+          );
+    }
     if (/^(hi|hello|hey)\b/.test(ask)) {
       return fauxAssistantMessage([fauxText("Hi! I'm running on the **offline demo model**. Ask me to explore or change something and I'll show you how tools, diffs and approvals work.")]);
     }

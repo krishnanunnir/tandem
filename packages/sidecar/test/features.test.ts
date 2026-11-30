@@ -74,6 +74,11 @@ test("workspace: git status/diff/stage/commit, files, plan", async () => {
   await assert.rejects(call("files.read", { path: "../../etc/passwd" }), /outside the project/);
   assert.ok((await call("files.list")).some((e: any) => e.name === "a.txt"));
   assert.equal((await call("files.read", { path: "a.txt" })).text, "one\n");
+  fs.writeFileSync(path.join(proj, "dot.svg"), "<svg/>");
+  const svg = (await call("files.read", { path: "dot.svg", image: true })).dataUrl;
+  assert.equal(Buffer.from(svg.split(",")[1], "base64").toString(), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  await assert.rejects(call("files.read", { path: "a.txt", image: true }), /not an image/);
+  await assert.rejects(call("files.read", { path: "/etc/x.png", image: true }), /outside the project/);
   const saved = await call("plan.save", { markdown: "# Add retries\n1. do it" });
   assert.match(saved.path, /^\.pi\/plan\/.*add-retries\.md$/);
   assert.equal((await call("plan.list"))[0].title, "Add retries");

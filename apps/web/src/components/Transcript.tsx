@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { markdown } from "../markdown";
+import { hydrateViz } from "../viz";
+import { useTheme } from "../theme";
 import { app } from "../store";
 import type { Item, ProjectView } from "../store";
 import type { ApprovalReq } from "../types";
@@ -52,9 +54,15 @@ const ThinkingRow = memo(function ThinkingRow({ it }: { it: Extract<Item, { kind
 
 const TextRow = memo(function TextRow({ it, planMode }: { it: Extract<Item, { kind: "text" }>; planMode: boolean }) {
   const [saved, setSaved] = useState<string | null>(null);
+  const md = useRef<HTMLDivElement>(null);
+  const { theme } = useTheme();
+  const html = useMemo(() => markdown(it.text), [it.text]);
+  useEffect(() => {
+    if (it.done && md.current) hydrateViz(md.current, theme);
+  }, [it.done, html, theme]);
   return (
     <div className={cx("msg-assistant turn", it.done && "done-row")}>
-      <div className={cx("md", !it.done && "streaming")} dangerouslySetInnerHTML={{ __html: markdown(it.text) }} />
+      <div ref={md} className={cx("md", !it.done && "streaming")} dangerouslySetInnerHTML={{ __html: html }} />
       {it.done && planMode && it.text.length > 40 && (
         <div className="msg-actions show">
           <button

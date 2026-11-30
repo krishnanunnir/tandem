@@ -59,6 +59,8 @@ function inline(text: string) {
     return `\u0000${codes.length - 1}\u0000`;
   });
   s = esc(s);
+  // Local paths load through files.read in viz.ts; remote images stay links (the desktop CSP blocks them anyway).
+  s = s.replace(/!\[([^\]]*)\]\(((?![a-z][\w+.-]*:)[^\s()]+\.(?:png|jpe?g|gif|webp|svg))\)/gi, (_, a, u) => `<img class="md-img" data-local-src="${u}" alt="${a}">`);
   s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|\/|#)[^\s)]*)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
@@ -76,11 +78,23 @@ export function codeBlockHtml(code: string, lang: string) {
   );
 }
 
+/** Rendered as an <img>, so scripts, handlers and external loads inside the SVG never run. */
+function svgBlockHtml(code: string) {
+  const svg = /\sxmlns=/.test(code) ? code : code.replace(/<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
+  const img = /<\/svg>/.test(code) ? `<img class="viz-img" alt="SVG image" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(svg))}">` : "";
+  return `<div class="viz">${img}<details class="viz-src"${img ? "" : " open"}><summary>Source</summary>${codeBlockHtml(code, "svg")}</details></div>`;
+}
+
+/** viz.ts renders the diagram and closes the source; a parse error leaves the source open. */
+function mermaidBlockHtml(code: string) {
+  return `<div class="viz" data-mermaid><div class="viz-out"></div><details class="viz-src" open><summary>Source</summary>${codeBlockHtml(code, "mermaid")}</details></div>`;
+}
+
 export function markdown(src: string): string {
   const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
   let html = "";
   let i = 0;
-  const isBlockStart = (l: string) => /^(```|~~~|#{1,6}\s|>\s?|\s*([-*+]|\d+[.)])\s+|\s*(---|\*\*\*|___)\s*$|\|)/.test(l);
+  const isBlockStart = (l: string) => /^(\s*<svg\b|```|~~~|#{1,6}\s|>\s?|\s*([-*+]|\d+[.)])\s+|\s*(---|\*\*\*|___)\s*$|\|)/.test(l);
   while (i < lines.length) {
     const line = lines[i];
     let m: RegExpMatchArray | null;
@@ -91,7 +105,15 @@ export function markdown(src: string): string {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
       i++;
-      html += codeBlockHtml(buf.join("\n"), lang);
+      const code = buf.join("\n");
+      const l = lang.toLowerCase();
+      html += l === "svg" ? svgBlockHtml(code) : l === "mermaid" ? mermaidBlockHtml(code) : codeBlockHtml(code, lang);
+      continue;
+    }
+    if (/^\s*<svg\b/.test(line)) {
+      const buf: string[] = [];
+      while (i < lines.length && (buf.push(lines[i++]), !/<\/svg>/.test(buf[buf.length - 1])));
+      html += svgBlockHtml(buf.join("\n"));
       continue;
     }
     if (!line.trim()) {

@@ -38,6 +38,23 @@ function inside(h: Host, rel: unknown): string {
   return abs;
 }
 
+const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
+
+/** An image the agent referenced in its reply, as a data URL. Outside the project only where the agent's own tools may read. */
+function readImage(h: Host, rel: unknown) {
+  if (typeof rel !== "string" || !rel || rel.length > 4096) throw new ApiError("bad_request", "path required");
+  const abs = realResolve(h.cwd, rel);
+  if (!isInside(h.guard.root, abs) && !h.guard.allowsOutside(abs)) throw new ApiError("forbidden", "path is outside the project");
+  const mime = IMAGE_MIME[path.extname(abs).slice(1).toLowerCase()];
+  if (!mime) throw new ApiError("bad_request", "not an image");
+  const st = fs.statSync(abs);
+  if (!st.isFile() || st.size > 10 * 1024 * 1024) throw new ApiError("bad_request", "not a file, or over 10 MB");
+  let data = fs.readFileSync(abs);
+  // Browsers won't draw an SVG image without its namespace, which agents often leave out.
+  if (mime === "image/svg+xml" && !/\sxmlns=/.test(data.toString())) data = Buffer.from(data.toString().replace(/<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"'));
+  return { dataUrl: `data:${mime};base64,${data.toString("base64")}` };
+}
+
 function paths(h: Host, list: unknown): string[] {
   if (!Array.isArray(list) || !list.length || list.length > 2000) throw new ApiError("bad_request", "paths required");
   return list.map((p) => path.relative(h.guard.root, inside(h, p)) || ".");
@@ -173,6 +190,7 @@ export function registerWorkspace() {
   });
   registerMethod("files.read", async (p, app) => {
     const h = await host(p, app);
+    if (p.image) return readImage(h, p.path);
     const file = inside(h, p.path);
     const st = fs.statSync(file);
     if (!st.isFile()) throw new ApiError("bad_request", "not a file");
