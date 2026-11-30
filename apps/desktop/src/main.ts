@@ -217,6 +217,72 @@ const appIcon = nativeImage.createFromPath(path.join(app.getAppPath(), "build", 
 // A packaged macOS app already shows its bundle icon; an explicit icon there would be drawn a second time.
 const notifyIcon = isMac && app.isPackaged ? undefined : appIcon;
 
+function focusWindow(win: BrowserWindow | null) {
+  if (!win || win.isDestroyed()) return focusMain();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+const cards: BrowserWindow[] = [];
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * Tandem's own notification card, top right, for when the system refuses ours (unsigned macOS builds).
+ * No scripts: clicks are links the main process catches. Resolves true when clicked.
+ */
+function showCard(title: string, body: string): Promise<boolean> {
+  const W = 360, H = body ? 84 : 60, M = 12;
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const y = cards.reduce((top, c) => Math.max(top, c.getBounds().y + c.getBounds().height + 8), area.y + M);
+  const card = new BrowserWindow({
+    x: area.x + area.width - W - M, y, width: W, height: H,
+    frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, show: false,
+    alwaysOnTop: true, hasShadow: true, roundedCorners: true, transparent: !isMac,
+    ...(isMac ? { vibrancy: "popover" as const, visualEffectState: "active" as const } : { backgroundColor: "#00000000" }),
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false },
+  });
+  card.setAlwaysOnTop(true, "floating");
+  card.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  cards.push(card);
+  const icon = appIcon.isEmpty() ? "" : `<img src="${appIcon.resize({ width: 76 }).toDataURL()}" alt="">`;
+  const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<style>
+:root{color-scheme:light dark;--fg:#1d1d1f;--sub:#3c3c43cc;--bg:${isMac ? "transparent" : "#f6f6f4"};--x:#0000000f}
+@media (prefers-color-scheme:dark){:root{--fg:#f5f5f7;--sub:#ebebf5bb;--bg:${isMac ? "transparent" : "#2a2928"};--x:#ffffff1a}}
+html,body{margin:0;height:100%;background:var(--bg);font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--fg);overflow:hidden;-webkit-user-select:none;cursor:default}
+${isMac ? "" : "body{border-radius:12px;border:1px solid var(--x);box-sizing:border-box}"}
+a.card{display:flex;gap:11px;align-items:center;height:100%;padding:0 34px 0 13px;box-sizing:border-box;color:inherit;text-decoration:none;cursor:default}
+img{width:38px;height:38px;flex:none}
+.t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b{color:var(--sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:1px}
+.text{min-width:0}
+a.x{position:absolute;top:7px;right:8px;width:18px;height:18px;border-radius:9px;display:grid;place-items:center;color:var(--sub);text-decoration:none;font-size:13px;opacity:0}
+body:hover a.x{opacity:1;background:var(--x)}
+</style>
+<a class="card" href="tandem-card:open">${icon}<div class="text"><div class="t">${esc(title)}</div>${body ? `<div class="b">${esc(body)}</div>` : ""}</div></a>
+<a class="x" href="tandem-card:close" aria-label="Close">✕</a>`;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (clicked: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      cards.splice(cards.indexOf(card), 1);
+      if (!card.isDestroyed()) card.destroy();
+      resolve(clicked);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    card.webContents.on("will-navigate", (ev, url) => {
+      ev.preventDefault();
+      finish(url === "tandem-card:open");
+    });
+    card.on("closed", () => finish(false));
+    card.once("ready-to-show", () => card.showInactive());
+    void card.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  });
+}
+
 function focusMain() {
   const win = mainWindow() ?? createWindow();
   if (win.isMinimized()) win.restore();
@@ -443,17 +509,24 @@ function registerIpc() {
     return new Promise<boolean>((resolve) => {
       n.on("click", () => {
         live.delete(n);
-        if (win && !win.isDestroyed()) {
-          if (win.isMinimized()) win.restore();
-          win.show();
-          win.focus();
-        } else focusMain();
+        focusWindow(win);
         resolve(true);
       });
+      let failed = false;
       n.on("close", () => {
         live.delete(n);
-        resolve(false);
+        if (!failed) resolve(false); // macOS also sends close after failed; the card decides then
       });
+      // macOS refuses notifications from apps without a Developer ID signature (dev and ad-hoc builds).
+      n.on("failed", () => {
+        failed = true;
+        live.delete(n);
+        showCard(n.title, n.body).then((clicked) => {
+          if (clicked) focusWindow(win);
+          resolve(clicked);
+        });
+      });
+      if (isMac && win && !win.isFocused()) app.dock?.bounce("informational");
       n.show();
     });
   });
