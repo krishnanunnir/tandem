@@ -1,2 +1,0 @@
-{ "id": "cheatsheet-panel", "name": "Git cheat sheet", "version": "1.0.0", "description": "A Work Panel tab with everyday git commands.", "author": "Tandem",
-  "contributes": { "panels": [ { "id": "git-cheatsheet", "title": "Git", "html": "panel.html" } ] } }

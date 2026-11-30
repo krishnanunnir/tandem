@@ -25,15 +25,6 @@ export interface ModelRef {
   contextWindow?: number;
 }
 
-export interface GoalState {
-  objective: string;
-  criteria: { text: string; met?: boolean }[];
-  status: string;
-  round?: number;
-  maxRounds?: number;
-  note?: string;
-}
-
 export interface State {
   projectId?: string;
   cwd: string;
@@ -56,8 +47,21 @@ export interface State {
   tools?: string[];
   autoCompaction?: boolean;
   modelError?: string | null;
-  goal?: GoalState | null;
   interrupted?: boolean | { reason?: string } | null;
+  /** Set when this is a live child session started by a parent session's agent. */
+  child?: { parentId: string; title: string; reportBack?: boolean; side?: boolean };
+}
+
+/** A live child session (children.list / "children" event). Its id works as a projectId. */
+export interface ChildInfo {
+  id: string;
+  parentId: string;
+  title: string;
+  status: string;
+  sessionFile?: string;
+  model?: string;
+  /** Opened by the user while the project's session was busy; not started by another session. */
+  side?: boolean;
 }
 
 export type Block =
@@ -83,6 +87,8 @@ export interface ApprovalReq {
   reason: string;
   warning?: string;
   rule?: { key: string; label: string };
+  /** The agent asking, when it is not the session itself. */
+  agent?: string;
   createdAt?: number;
 }
 
@@ -101,6 +107,8 @@ export interface SessionInfo {
   modified: number;
   messages: number;
   parent?: string;
+  /** Linked to a parent: "agent" is a subagent's transcript, "session" a full child session. */
+  kind?: "agent" | "session";
   pinned?: boolean;
   archived?: boolean;
   /** Id of the user section it is filed under. */
@@ -150,22 +158,8 @@ export interface AgentRecord {
   text?: string;
   summary?: string;
   tools?: number;
+  /** The agent file's color. */
+  color?: string;
   updated: number;
 }
 
-export interface PluginInfo {
-  id: string;
-  name: string;
-  version?: string;
-  description?: string;
-  enabled: boolean;
-  runsCode?: boolean;
-  source?: string;
-  contributes?: {
-    commands?: { name: string; description?: string; prompt: string }[];
-    /** html / css are paths inside the plugin; fetch content with plugins.asset. */
-    panels?: { id: string; title: string; html?: string; icon?: string }[];
-    themes?: { id: string; name: string; css?: string; dark?: boolean }[];
-    [k: string]: any;
-  };
-}

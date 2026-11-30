@@ -16,13 +16,16 @@ function StatusIcon({ status }: { status: string }) {
   return <span className="ag-dot" />;
 }
 
+// The colors agent files may set (Claude Code's set).
+const AGENT_COLOR: Record<string, string> = { red: "#d14343", blue: "#2f6fdb", green: "#2e9b55", yellow: "#c69a00", purple: "#8a4fd8", orange: "#e07a1f", pink: "#d6458f", cyan: "#1a9bb0" };
+
 function AgentRow({ a }: { a: AgentRecord }) {
   const detail = a.summary || a.text;
   return (
     <button className={cx("ag-row", !a.sessionFile && "static")} onClick={() => a.sessionFile && openSession(a.sessionFile)} title={a.sessionFile ? "Open this agent's session" : undefined} disabled={!a.sessionFile}>
       <StatusIcon status={a.status} />
       <span className="ag-main">
-        <span className="ag-title">{a.title}</span>
+        <span className="ag-title" style={a.color ? { color: AGENT_COLOR[a.color] } : undefined}>{a.title}</span>
         {detail && <span className="ag-detail">{detail.length > 220 ? detail.slice(0, 220) + "…" : detail}</span>}
       </span>
       <span className="ag-meta">
@@ -49,7 +52,7 @@ export default function Agents({ view }: { view: ProjectView }) {
   if (!view.agents.length)
     return (
       <Empty icon="users" title="No agents yet">
-        Subagents the model starts and workers from <b>/orchestrate</b> appear here. Each one runs in its own child session.
+        Subagents the model starts and workers from <b>/orchestrate</b> appear here. They work for this session and report back once. Child sessions are different: they are full sessions in the sidebar that you can open and talk to.
         <div style={{ marginTop: 12 }}>
           <button className="btn-sm" onClick={() => ui({ t: "orchestrate" })}>
             <Icon name="orchestrate" /> Orchestrate…

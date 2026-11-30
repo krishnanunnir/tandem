@@ -40,6 +40,9 @@ export function PermissionsPane({ view }: { view: ProjectView }) {
         </button>
       ))}
       <h3>Always-allowed</h3>
+      <p className="muted" style={{ margin: "0 0 8px" }}>
+        Read-only commands inside the project, such as <code>ls</code>, <code>cat</code>, <code>grep</code>, <code>wc</code> and <code>git status</code> / <code>diff</code> / <code>log</code>, run without asking. Anything that writes, redirects to a file or reaches outside the project still asks.
+      </p>
       {all.length ? (
         all.map(([k, s]) => (
           <div className="rule" key={k}>

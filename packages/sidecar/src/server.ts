@@ -3,15 +3,14 @@
  * `GET /api/stream` (Server-Sent Events) for events.
  *
  * Safety:
- *  - binds to 127.0.0.1 unless the LAN Web UI is explicitly enabled
- *  - rejects foreign Host headers (DNS rebinding) for loopback access
+ *  - binds to 127.0.0.1 only
+ *  - rejects foreign Host headers (DNS rebinding)
  *  - every API call needs the per-launch token (embedded only in pages this
- *    origin serves) or, over the LAN, a device token obtained by pairing
+ *    origin serves)
  */
 
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -47,34 +46,18 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-/** A paired LAN device, as the server sees it. */
-export interface DevicePrincipal {
-  id: string;
-  name: string;
-  /** The owner allowed this device to answer Bash / Write / Edit approvals (allow once or deny). */
-  approvals: boolean;
-}
-
 export interface ServerOptions {
   port: number;
   token?: string;
   version?: string;
   webDir?: string;
-  /** Listen address; "127.0.0.1" (default) or "0.0.0.0" for the LAN Web UI. */
-  bind?: string;
-  /** Validates LAN device tokens (see lan.ts); returns the device, or null. */
-  deviceAuth?: (token: string) => DevicePrincipal | null;
-  /** Throws if a paired device may not make this call (see lan.ts). */
-  authorizeDevice?: (device: DevicePrincipal, method: string, params: Record<string, unknown>) => Promise<void> | void;
-  /** Exchanges a pairing code for a device token (see lan.ts). */
-  pair?: (code: string, name: string) => string | null;
 }
 
 export function createServer(app: App, opts: ServerOptions) {
   const token = opts.token ?? randomBytes(24).toString("base64url");
   const tokenBuf = Buffer.from(token);
   const webDir = opts.webDir ?? defaultWebDir();
-  const pageCache = new Map<string, Buffer>();
+  let pageCache: Buffer | undefined;
 
   const clients = new Set<http.ServerResponse>();
   let queue: WireEvent[] = [];
@@ -98,18 +81,10 @@ export function createServer(app: App, opts: ServerOptions) {
     const name = h.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
     return name === "127.0.0.1" || name === "localhost" || name === "::1";
   };
-  const lanAddresses = () => new Set(Object.values(os.networkInterfaces()).flat().filter(Boolean).map((a: any) => a.address));
-  const allowedHost = (h?: string) => {
-    if (isLoopbackHost(h)) return true;
-    if (opts.bind !== "0.0.0.0" || !h) return false;
-    return lanAddresses().has(h.replace(/:\d+$/, "").replace(/^\[|\]$/g, ""));
-  };
-  /** "owner" for the app's own token, the device for a paired device, null otherwise. */
-  const principal = (req: http.IncomingMessage, url: URL): "owner" | DevicePrincipal | null => {
+  const authed = (req: http.IncomingMessage, url: URL) => {
     const raw = String(req.headers["x-harness-token"] ?? url.searchParams.get("token") ?? "");
     const given = Buffer.from(raw);
-    if (given.length === tokenBuf.length && timingSafeEqual(given, tokenBuf)) return "owner";
-    return opts.deviceAuth?.(raw) ?? null;
+    return given.length === tokenBuf.length && timingSafeEqual(given, tokenBuf);
   };
 
   const send = (res: http.ServerResponse, code: number, body: unknown, type = "application/json; charset=utf-8", extra: Record<string, string> = {}) => {
@@ -148,17 +123,15 @@ export function createServer(app: App, opts: ServerOptions) {
 
   const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-  const servePage = (res: http.ServerResponse, lanClient: boolean) => {
-    const key = lanClient ? "lan" : "local";
-    let page = process.env.HARNESS_DEV ? undefined : pageCache.get(key);
+  const servePage = (res: http.ServerResponse) => {
+    let page = process.env.HARNESS_DEV ? undefined : pageCache;
     if (!webDir) return send(res, 200, NOT_BUILT, "text/html; charset=utf-8", { "Content-Security-Policy": CSP });
     if (!page) {
       const html = fs.readFileSync(path.join(webDir, "index.html"), "utf8")
-        // LAN browsers get no token: they must pair first.
-        .replaceAll("__HARNESS_TOKEN__", lanClient ? "" : token)
+        .replaceAll("__HARNESS_TOKEN__", token)
         .replaceAll("__HARNESS_VERSION__", opts.version ?? "");
       page = Buffer.from(html);
-      pageCache.set(key, page);
+      pageCache = page;
     }
     return send(res, 200, page, "text/html; charset=utf-8", { "Content-Security-Policy": CSP, "X-Frame-Options": "DENY" });
   };
@@ -176,25 +149,16 @@ export function createServer(app: App, opts: ServerOptions) {
 
   const server = http.createServer(async (req, res) => {
     try {
-      if (!allowedHost(req.headers.host)) return send(res, 403, { error: "forbidden host" });
+      if (!isLoopbackHost(req.headers.host)) return send(res, 403, { error: "forbidden host" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      const lanClient = !isLoopbackHost(req.headers.host);
 
       if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
-        if (url.pathname === "/" || url.pathname === "/index.html") return servePage(res, lanClient);
+        if (url.pathname === "/" || url.pathname === "/index.html") return servePage(res);
         if (serveStatic(res, url.pathname)) return;
-        return servePage(res, lanClient); // SPA fallback
+        return servePage(res); // SPA fallback
       }
 
-      if (req.method === "POST" && url.pathname === "/api/pair") {
-        if (!opts.pair) return send(res, 404, { error: "pairing disabled" });
-        const body = await readJson(req);
-        const device = opts.pair(String(body.code ?? ""), String(body.name ?? "browser").slice(0, 60));
-        return device ? send(res, 200, { token: device }) : send(res, 401, { error: "invalid or expired code" });
-      }
-
-      const who = principal(req, url);
-      if (!who) return send(res, 401, { error: "unauthorized" });
+      if (!authed(req, url)) return send(res, 401, { error: "unauthorized" });
 
       if (req.method === "GET" && url.pathname === "/api/stream") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
@@ -211,19 +175,12 @@ export function createServer(app: App, opts: ServerOptions) {
       if (req.method === "POST" && url.pathname === "/api/call") {
         if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "expected application/json" });
         const body = await readJson(req);
-        const method = String(body.method ?? "");
-        const params = body.params && typeof body.params === "object" ? body.params : {};
-        if (who !== "owner") {
-          // Paired devices get a narrower API than the desktop (see lan.ts).
-          if (!opts.authorizeDevice) return send(res, 403, { error: "not available to paired devices", code: "forbidden" });
-          await opts.authorizeDevice(who, method, params);
-        }
-        const result = await dispatch(app, method, params);
+        const result = await dispatch(app, String(body.method ?? ""), body.params ?? {});
         return send(res, 200, { result: result ?? null });
       }
       return send(res, 404, { error: "not found" });
     } catch (err: any) {
-      const code = err instanceof ApiError ? (err.code === "not_found" ? 404 : err.code === "too_large" ? 413 : err.code === "forbidden" ? 403 : 400) : 400;
+      const code = err instanceof ApiError ? (err.code === "not_found" ? 404 : err.code === "too_large" ? 413 : 400) : 400;
       return send(res, code, { error: String(err?.message ?? err), code: err?.code });
     }
   });
@@ -234,7 +191,7 @@ export function createServer(app: App, opts: ServerOptions) {
     listen: () =>
       new Promise<number>((resolve, reject) => {
         server.once("error", reject);
-        server.listen(opts.port, opts.bind ?? "127.0.0.1", () => resolve((server.address() as any).port));
+        server.listen(opts.port, "127.0.0.1", () => resolve((server.address() as any).port));
       }),
     close: () =>
       new Promise<void>((resolve) => {

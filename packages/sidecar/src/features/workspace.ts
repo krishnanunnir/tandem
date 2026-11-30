@@ -217,7 +217,8 @@ export function registerWorkspace() {
   registerMethod("policy.get", (_p, app) => ({ tools: app.policy.tools }));
   registerMethod("policy.set", (p, app) => {
     const tool = typeof p.tool === "string" ? p.tool.trim() : "";
-    if (!/^[\w.:-]{1,100}$/.test(tool)) throw new ApiError("bad_request", "invalid tool name");
+    // A tool name, or Agent(<type>) to turn off one agent type, as in Claude Code.
+    if (!/^[\w.:-]{1,100}(\([\w.:-]{1,256}\))?$/.test(tool)) throw new ApiError("bad_request", "invalid tool name");
     if (![null, undefined, "allow", "ask", "deny"].includes(p.action)) throw new ApiError("bad_request", "action must be allow, ask, deny or null");
     app.policy.set(tool, p.action ?? null);
     return { tools: app.policy.tools };

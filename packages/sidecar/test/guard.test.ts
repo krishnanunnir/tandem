@@ -40,7 +40,20 @@ test("edits ask in ask mode and run in acceptEdits, except sensitive files", () 
   assert.equal(g.evaluate("write", { path: ".env.local" }).action, "ask");
   assert.equal(g.evaluate("write", { path: ".git/config" }).action, "ask");
   assert.equal(g.evaluate("write", { path: "../other/a.ts" }).action, "ask");
-  assert.equal(g.evaluate("bash", { command: "ls" }).action, "ask");
+  assert.equal(g.evaluate("bash", { command: "npm test" }).action, "ask");
+});
+
+test("read-only shell commands inside the project run without asking", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  const ok = (command: string) => g.evaluate("bash", { command }).action;
+  for (const c of ["ls -la", "wc -l NOTES.md && git status --short 2>/dev/null | head -5", "git log --oneline -5", "grep -rn foo src | sort | uniq", "cd src && cat a.ts", "git branch", "find . -name '*.ts'"])
+    assert.equal(ok(c), "allow", c);
+  for (const c of ["npm test", "echo hi > a.txt", "cat /etc/passwd", "cat ~/.ssh/id_rsa", "cat ../x", "cd .. && cat x", "find . -delete", "git branch -D main", "git push", "ls $(pwd)", "git diff --output=x", "FOO=1 ls", "sort -o out a", "cd src && cat ../../x"])
+    assert.equal(ok(c), "ask", c);
+  g.setMode("plan");
+  assert.equal(ok("git status"), "allow");
+  assert.equal(ok("npm test"), "deny");
 });
 
 test("plan mode refuses anything that changes state", () => {
@@ -49,7 +62,7 @@ test("plan mode refuses anything that changes state", () => {
   g.setMode("plan");
   assert.equal(g.evaluate("read", { path: "a" }).action, "allow");
   assert.equal(g.evaluate("edit", { path: "a" }).action, "deny");
-  assert.equal(g.evaluate("bash", { command: "ls" }).action, "deny");
+  assert.equal(g.evaluate("bash", { command: "rm -rf build" }).action, "deny");
   assert.equal(g.evaluate("mcp_thing", {}).action, "deny");
 });
 
@@ -157,4 +170,12 @@ test("sensitive files are matched case-insensitively and with either separator",
   assert.equal(g.evaluate("edit", { path: ".Git/config" }).action, "ask");
   assert.equal(g.evaluate("write", { path: "certs\\server.PEM" }).action, "ask");
   assert.equal(g.evaluate("write", { path: "src/app.ts" }).action, "allow");
+});
+
+test("delegation tools never ask (the agent's own calls are checked); start_session asks in the tool", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  for (const tool of ["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session"]) assert.equal(g.evaluate(tool, { prompt: "x" }).action, "allow", tool);
+  // start_session asks in the tool itself: an offer prompts the user in every mode.
+  assert.equal(g.evaluate("start_session", { title: "x", prompt: "y" }).action, "allow");
 });

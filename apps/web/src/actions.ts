@@ -2,7 +2,7 @@
 
 import { app, toast } from "./store";
 import { call } from "./transport";
-import type { Mode, ModelsList, State } from "./types";
+import type { ChildInfo, Mode, ModelsList, State } from "./types";
 
 export const MODE_INFO: Record<Mode, { label: string; icon: string; desc: string }> = {
   ask: { label: "Ask before edits", icon: "shield", desc: "Reads run freely inside the project. Tandem asks before editing files or running commands." },
@@ -92,28 +92,46 @@ export async function approve(id: string, action: "once" | "session" | "project"
   if (action === "project") toast("Saved for this project · manage in Settings → Permissions");
 }
 
+/** Session actions belong to the parent while a child session is open. A side session left idle is closed. */
+async function leaveChild() {
+  const c = app.child(app.v.activeId);
+  if (!c) return;
+  await app.activate(c.parentId);
+  if (c.side && !app.project(c.id).getSnapshot().busy) call("children.stop", { id: c.id }).catch(() => {});
+}
+
+/** The project's session is busy: open this one in a host of its own so that turn keeps running, as Claude does. */
+async function openSide(path?: string) {
+  const c = await act<ChildInfo>("session.openSide", path ? { path } : {});
+  if (!c) return false;
+  app.setChildren([...app.v.children.filter((x) => x.id !== c.id), c]);
+  await app.activate(c.id);
+  return true;
+}
+
 export async function newSession() {
+  await leaveChild();
   const ps = app.active;
   if (!ps) return;
-  if (ps.getSnapshot().busy) {
-    if (!confirm("Tandem is still working. Stop it and start a new session?")) return;
-    await pcall("abort").catch(() => {});
-  }
+  if (ps.getSnapshot().busy) return void (await openSide());
   const st = await act<State>("session.new");
   if (st) applyState(st);
 }
 
-export async function openSession(path: string) {
+/** Resolves to true when the session was opened (the sidebar keeps its optimistic highlight only then). */
+export async function openSession(path: string): Promise<boolean> {
+  // A live child session opens in its own view; its file must not be loaded into the parent too.
+  const live = app.v.children.find((c) => c.sessionFile === path);
+  if (live) return app.activate(live.id).then(() => true);
+  await leaveChild();
   const ps = app.active;
-  if (!ps) return;
+  if (!ps) return false;
   const v = ps.getSnapshot();
-  if (path === v.state?.sessionFile) return;
-  if (v.busy) {
-    if (!confirm("Tandem is still working. Stop it and switch sessions?")) return;
-    await pcall("abort").catch(() => {});
-  }
+  if (path === v.state?.sessionFile) return false;
+  if (v.busy) return openSide(path);
   const st = await act<State>("session.open", { path });
   if (st) applyState(st);
+  return !!st;
 }
 
 export async function renameSession(name: string, path?: string) {
@@ -156,7 +174,6 @@ export async function refreshState() {
 type UiCmd =
   | { t: "settings"; tab?: string; focus?: string }
   | { t: "palette" }
-  | { t: "goal" }
   | { t: "orchestrate" }
   | { t: "text"; title: string; text: string }
   | { t: "model" }
@@ -164,8 +181,7 @@ type UiCmd =
   | { t: "rename" }
   | { t: "workpanel"; tab?: string }
   | { t: "openFolder" }
-  | { t: "sidebar" }
-  | { t: "widget"; pluginId: string; widgetId: string; title: string; width?: number; height?: number };
+  | { t: "sidebar" };
 
 const uiListeners = new Set<(c: UiCmd) => void>();
 export const onUi = (f: (c: UiCmd) => void) => {

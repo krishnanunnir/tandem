@@ -13,7 +13,7 @@ import { dispatch } from "./api.ts";
 import type { App } from "./app.ts";
 import type { WireEvent } from "./host.ts";
 
-export function serveStdio(app: App, input = process.stdin, output = process.stdout) {
+export function serveStdio(app: App, input = process.stdin, output: { write(s: string): unknown } = process.stdout) {
   const write = (obj: unknown) => output.write(JSON.stringify(obj) + "\n");
   let queue: WireEvent[] = [];
   let timer: NodeJS.Timeout | null = null;

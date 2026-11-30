@@ -1,13 +1,13 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons";
 import { act, newSession, openSession, openSettings, renameSession, ui } from "../actions";
 import { app, toast, useApp } from "../store";
 import type { ProjectView } from "../store";
 import type { Project, Section, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
-import { cx, dayBucket, storage } from "../util";
+import { cx, dayBucket, shortAgo, storage } from "../util";
 import { Popover } from "./common";
-import { newSection, SectionHeader, sessionDrag, Zone } from "./SidebarSections";
+import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
 
 export async function openFolder() {
   let path: string | null = null;
@@ -23,10 +23,43 @@ export async function openFolder() {
   }
 }
 
+/** Last unfiltered session list per project, so switching projects shows the right list at once instead of the old one or a blank. */
+type Lists = { list: SessionInfo[]; sections: Section[] };
+const listCache = new Map<string, Lists>();
+
+async function fetchLists(pid: string, query?: string): Promise<Lists> {
+  const [r, secs] = await Promise.all([
+    call<SessionInfo[]>("sessions.list", { projectId: pid, query: query || undefined }),
+    call<Section[]>("sections.list", { projectId: pid }).catch(() => []),
+  ]);
+  return { list: Array.isArray(r) ? r : [], sections: Array.isArray(secs) ? secs : [] };
+}
+
+const shallowEq = (a: object, b: object) => {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => (a as any)[k] === (b as any)[k]);
+};
+/** Keep the previous objects for entries that did not change, so memoized rows skip re-rendering after a refetch. */
+function reuse<T extends object>(prev: T[], next: T[], key: (x: T) => string): T[] {
+  const old = new Map(prev.map((x) => [key(x), x]));
+  let same = prev.length === next.length;
+  const out = next.map((x, i) => {
+    const o = old.get(key(x));
+    const v = o && shallowEq(o, x) ? o : x;
+    if (v !== prev[i]) same = false;
+    return v;
+  });
+  return same ? prev : out;
+}
+
+function prefetch(pid: string) {
+  if (!listCache.has(pid)) fetchLists(pid).then((l) => !listCache.has(pid) && listCache.set(pid, l), () => {});
+}
+
 function ProjectRow({ p, active, status }: { p: Project; active: boolean; status?: { busy: boolean; approvals: number } }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   return (
-    <div className={cx("proj", active && "active")}>
+    <div className={cx("proj", active && "active")} onContextMenu={rowMenu(setMenu)}>
       <button className="proj-main" onClick={() => app.activate(p.id)} title={p.path}>
         <span className="proj-ic">{p.name.slice(0, 1).toUpperCase()}</span>
         <span className="proj-name">{p.name}</span>
@@ -73,7 +106,8 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
   );
 }
 
-const SessionRow = memo(function SessionRow({ s, active, depth, onChanged, sections, drag }: { s: SessionInfo; active: boolean; depth: number; onChanged: (l: SessionInfo[]) => void; sections?: Section[]; drag?: boolean }) {
+// Props are primitives or stable references so React.memo skips every row whose content did not change.
+const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag }: { s: SessionInfo; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const flag = async (f: { pinned?: boolean; archived?: boolean; section?: string | null }) => {
     setMenu(null);
@@ -81,10 +115,21 @@ const SessionRow = memo(function SessionRow({ s, active, depth, onChanged, secti
     if (list) onChanged(list);
   };
   return (
-    <div className={cx("sb-row", active && "active")} style={depth ? { paddingLeft: depth * 14 } : undefined} {...(drag ? sessionDrag(s.path) : {})}>
-      <button className={cx("sb-session", active && "active")} onClick={() => openSession(s.path)} title={s.title}>
+    <div className={cx("sb-row", active && "active")} style={depth ? { paddingLeft: depth * 14 } : undefined} onContextMenu={rowMenu(setMenu)} {...(drag ? sessionDrag(s.path) : {})}>
+      <button className={cx("sb-session", active && "active")} onClick={() => onOpen(s.path)} title={s.title}>
         {depth > 0 && <span className="child-ic">↳</span>}
         <span className="st">{depth > 0 ? s.title.replace(/^\s*↳\s*/, "") : s.title}</span>
+        {approvals ? (
+          <span className="badge-count" title={`${approvals} waiting for approval`}>
+            {approvals}
+          </span>
+        ) : busy ? (
+          <span className="busy-dot" title="Working" />
+        ) : (
+          <span className="sb-time" title={childId ? "Open in its own session" : undefined}>
+            {shortAgo(s.modified || s.created)}
+          </span>
+        )}
         {s.snippet && <span className="snip">{s.snippet}</span>}
       </button>
       <button className="row-more" aria-label="Session actions" onClick={(e) => setMenu(e.currentTarget)}>
@@ -142,54 +187,99 @@ const SessionRow = memo(function SessionRow({ s, active, depth, onChanged, secti
               </button>
             </>
           )}
+          {childId && (
+            <button
+              className="pop-i danger"
+              onClick={() => {
+                setMenu(null);
+                act("children.stop", { id: childId }, "Session stopped");
+              }}
+            >
+              <Icon name="stop" />
+              <span>Stop session</span>
+            </button>
+          )}
         </Popover>
       )}
     </div>
   );
 });
 
-function Sessions({ view }: { view: ProjectView }) {
-  const [list, setList] = useState<SessionInfo[]>([]);
-  const [sections, setSections] = useState<Section[]>([]);
+/** `pid` is the project whose sessions are listed; `view` is the open view, which is a live child session's own view while one is open. */
+function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
+  // Refetch when the project's list changes, even while a child's view is open (the child's own changes come through `view`).
+  const ps = app.project(pid);
+  const projVersion = useSyncExternalStore(ps.subscribe, () => ps.getSnapshot().sessionsVersion);
+  const [list, setListState] = useState<SessionInfo[]>(() => listCache.get(pid)?.list ?? []);
+  const [sections, setSectionsState] = useState<Section[]>(() => listCache.get(pid)?.sections ?? []);
+  // False until this project's list has arrived once; hides the empty text and the draft row meanwhile.
+  const [ready, setReady] = useState(() => listCache.has(pid));
   const [closed, setClosed] = useState<string[]>(() => storage.get("sidebar.closedSections", []));
   const [query, setQuery] = useState("");
-  const [showArchived, setShowArchived] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const pid = view.id;
+  // Optimistic highlight: the clicked row turns active at once, before session.open returns.
+  const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
   const cur = view.state?.sessionFile;
+  // session.open landed (or another switch did): the store's sessionFile takes over.
+  if (pending && pending.from !== cur) setPending(null);
+  const opening = !!pending && pending.from === cur;
+  const activePath = opening ? pending!.path : cur;
+  const { children, status } = useApp();
+
+  // Search results are not cached: the cache holds the unfiltered list.
+  const fetched = useRef(false);
+  const setList = useCallback(
+    (next: SessionInfo[]) => {
+      const c = listCache.get(pid);
+      if (c && !query) listCache.set(pid, { ...c, list: next });
+      setListState((prev) => reuse(prev, next, (s) => s.path));
+    },
+    [pid, query],
+  );
+  const setSections = useCallback(
+    (next: Section[]) => {
+      const c = listCache.get(pid);
+      if (c) listCache.set(pid, { ...c, sections: next });
+      setSectionsState((prev) => reuse(prev, next, (x) => x.id));
+    },
+    [pid],
+  );
+  const onOpen = useCallback((path: string) => {
+    setPending({ path, from: app.active?.getSnapshot().state?.sessionFile });
+    openSession(path).then((ok) => !ok && setPending(null), () => setPending(null));
+  }, []);
 
   useEffect(() => {
     if (!pid) return;
     let cancelled = false;
+    const q = query.trim();
+    // An uncached project loads at once; refreshes after sessions_changed are coalesced, and they no longer re-render unchanged rows.
     const t = setTimeout(
       async () => {
-        setLoading(true);
         try {
-          const [r, secs] = await Promise.all([
-            call<SessionInfo[]>("sessions.list", { projectId: pid, query: query.trim() || undefined }),
-            call<Section[]>("sections.list", { projectId: pid }).catch(() => []),
-          ]);
-          if (!cancelled) {
-            setList(Array.isArray(r) ? r : []);
-            setSections(Array.isArray(secs) ? secs : []);
-          }
+          const l = await fetchLists(pid, q);
+          if (cancelled) return;
+          if (!q) listCache.set(pid, l);
+          setSections(l.sections);
+          setList(l.list);
         } catch {
-          if (!cancelled) setList([]);
+          if (!cancelled && !listCache.has(pid)) setList([]);
         }
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setReady(true);
       },
-      query ? 200 : 120,
+      q ? 200 : fetched.current ? 120 : 0,
     );
+    fetched.current = true;
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [pid, query, view.sessionsVersion, cur]);
+  }, [pid, query, projVersion, view.sessionsVersion]);
 
-  const { rows, secRows, archivedCount } = useMemo(() => {
-    const visible = list.filter((s) => s.messages > 0 || s.path === cur);
-    const archivedCount = visible.filter((s) => s.archived).length;
-    const shown = visible.filter((s) => showArchived || !s.archived || s.path === cur);
+  const { rows, pinRows, secRows } = useMemo(() => {
+    // Subagent transcripts belong to their parent's Agents panel, like Claude; only child sessions get sidebar rows.
+    const visible = list.filter((s) => s.messages > 0 && (s.kind !== "agent" || s.path === activePath));
+    // Archived sessions live in Settings → Archived; only the open one stays visible here.
+    const shown = visible.filter((s) => !s.archived || s.path === activePath);
     const byPath = new Map(shown.map((s) => [s.path, s]));
     const children = new Map<string, SessionInfo[]>();
     const roots: SessionInfo[] = [];
@@ -210,11 +300,8 @@ function Sessions({ view }: { view: ProjectView }) {
       for (const c of children.get(s.path) ?? []) walk(c, Math.min(depth + 1, 3), seen, out);
     };
     const seen = new Set<string>();
-    const pinned = roots.filter((s) => s.pinned);
-    if (pinned.length && !query) {
-      rows.push({ kind: "h", label: "Pinned" });
-      for (const s of pinned) walk(s, 0, seen);
-    }
+    const pinRows: Row[] = [];
+    if (!query) for (const s of roots) if (s.pinned) walk(s, 0, seen, pinRows);
     const secRows = new Map<string, Row[]>(sections.map((x) => [x.id, []]));
     for (const s of roots) if (!query && !s.pinned && !s.archived && s.section && secRows.has(s.section)) walk(s, 0, seen, secRows.get(s.section));
     let last = "";
@@ -224,8 +311,8 @@ function Sessions({ view }: { view: ProjectView }) {
       if (b !== last) rows.push({ kind: "h", label: b }), (last = b);
       walk(s, 0, seen);
     }
-    return { rows, secRows, archivedCount };
-  }, [list, sections, cur, showArchived, query]);
+    return { rows, pinRows, secRows };
+  }, [list, sections, activePath, query]);
 
   const toggle = (id: string) =>
     setClosed((c) => {
@@ -233,15 +320,51 @@ function Sessions({ view }: { view: ProjectView }) {
       storage.set("sidebar.closedSections", next);
       return next;
     });
-  const renderRow = (r: (typeof rows)[number]) =>
-    r.kind === "h" ? (
-      <div key={"h" + r.label} className="sb-group">
-        {r.label}
-      </div>
-    ) : (
-      <SessionRow key={r.s.path} s={r.s} active={r.s.path === cur} depth={r.depth} onChanged={setList} sections={r.depth ? undefined : sections} drag={!r.depth && !query} />
+  const renderRow = (r: (typeof rows)[number]) => {
+    if (r.kind === "h")
+      return (
+        <div key={"h" + r.label} className="sb-group">
+          {r.label}
+        </div>
+      );
+    const c = children.find((x) => x.sessionFile === r.s.path);
+    const here = !c && r.s.path === cur;
+    return (
+      <SessionRow
+        key={r.s.path}
+        s={r.s}
+        active={r.s.path === activePath}
+        busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && view.busy}
+        approvals={c ? status[c.id]?.approvals ?? 0 : here ? view.approvals.length : 0}
+        childId={c?.id}
+        depth={r.depth}
+        onChanged={setList}
+        onOpen={onOpen}
+        sections={r.depth ? undefined : sections}
+        drag={!r.depth && !query}
+      />
     );
+  };
   const zone = { sections, onMoved: setList, onSections: setSections };
+  // While a session is dragged, show the Pinned drop zone even when nothing is pinned yet.
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    const start = (e: DragEvent) => e.dataTransfer?.types.includes(SESSION_MIME) && setDragging(true);
+    const end = () => setDragging(false);
+    window.addEventListener("dragstart", start);
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => {
+      window.removeEventListener("dragstart", start);
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("drop", end);
+    };
+  }, []);
+
+  // Like Claude Code, a new session only appears once the first message is sent. pi writes its file after the
+  // first reply, so until then show a row titled with that message.
+  const firstUser = view.items.find((it) => it.kind === "user");
+  const starting = ready && !query && !opening && firstUser && !list.some((s) => s.path === cur) ? (view.state?.name || (firstUser as { text: string }).text || "New session").replace(/\s+/g, " ").trim().slice(0, 100) : "";
 
   return (
     <>
@@ -255,6 +378,12 @@ function Sessions({ view }: { view: ProjectView }) {
         )}
       </div>
       <div className="sb-sessions">
+        {!query && (pinRows.length > 0 || dragging) && (
+          <Zone section={null} pinned {...zone}>
+            <div className="sb-group">Pinned</div>
+            {pinRows.length ? pinRows.map(renderRow) : <div className="sb-drop-hint">Drag here to pin</div>}
+          </Zone>
+        )}
         {!query &&
           sections.map((sec) => {
             const r = secRows.get(sec.id) ?? [];
@@ -267,26 +396,69 @@ function Sessions({ view }: { view: ProjectView }) {
             );
           })}
         <Zone section={null} className={cx("dates", sections.length > 0 && !query && "has-sections")} {...zone}>
-          {rows.length === 0 && (!sections.length || query) && <div className="sb-empty">{loading ? "Loading…" : query ? "No matching sessions" : "Your sessions will appear here"}</div>}
+          {starting && (
+            <div className="sb-row active">
+              <div className="sb-session active">
+                <span className="st">{starting}</span>
+                <span className="busy-dot" title="Working" />
+              </div>
+            </div>
+          )}
+          {rows.length === 0 && !pinRows.length && !starting && (!sections.length || query) && ready && <div className="sb-empty">{query ? "No matching sessions" : "Your sessions will appear here"}</div>}
           {rows.map(renderRow)}
         </Zone>
-        {archivedCount > 0 && !query && (
-          <button className="sb-toggle" onClick={() => setShowArchived((a) => !a)}>
-            <Icon name="archive" />
-            {showArchived ? "Hide archived" : `Show archived (${archivedCount})`}
-          </button>
-        )}
       </div>
     </>
   );
 }
 
+/** Right-click a row to open the same menu as its "…" button. */
+const rowMenu = (open: (el: HTMLElement) => void) => (e: React.MouseEvent<HTMLElement>) => {
+  const more = e.currentTarget.querySelector<HTMLElement>(".row-more");
+  if (!more) return;
+  e.preventDefault();
+  open(more);
+};
+
+const SB_DEFAULT = 272;
+const sbClamp = (w: number) => Math.round(Math.min(480, Math.max(200, w)));
+
 export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: () => void }) {
-  const { projects, activeId, status } = useApp();
-  const st = view.state;
+  // Resizable: the width is written straight to the CSS variable while dragging (no re-render per move), saved on release.
+  const [width, setWidth] = useState(() => sbClamp(storage.get("sidebarWidth", SB_DEFAULT)));
+  const aside = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; w: number; cur: number } | null>(null);
+  const onDown = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, w: width, cur: width };
+    document.body.classList.add("resizing");
+  };
+  const onMove = (e: React.PointerEvent) => {
+    if (!drag.current) return;
+    drag.current.cur = sbClamp(drag.current.w + e.clientX - drag.current.x);
+    aside.current?.style.setProperty("--sidebar-w", drag.current.cur + "px");
+  };
+  const onUp = () => {
+    if (!drag.current) return;
+    const w = drag.current.cur;
+    drag.current = null;
+    document.body.classList.remove("resizing");
+    setWidth(w);
+    storage.set("sidebarWidth", w);
+  };
+  const { projects, activeId, status, children } = useApp();
+  const projectActive = app.projectOf(activeId);
+  // A project's dot and badge cover its live child sessions too.
+  const projStatus = (id: string) => {
+    const all = [status[id], ...children.filter((c) => c.parentId === id).map((c) => status[c.id])].filter(Boolean);
+    return all.length ? { busy: all.some((s) => s!.busy), approvals: all.reduce((n, s) => n + s!.approvals, 0) } : undefined;
+  };
   const [projOpen, setProjOpen] = useState(true);
+  // Warm every project's session list so the first switch to it renders a full list, not a blank one.
+  useEffect(() => projects.forEach((p) => prefetch(p.id)), [projects]);
   return (
-    <aside className="sidebar" aria-label="Projects and sessions">
+    <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Projects and sessions">
+      <div className="sb-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={() => (setWidth(SB_DEFAULT), storage.set("sidebarWidth", SB_DEFAULT))} title="Drag to resize" />
       <div className="sb-top">
         <div className="brand">
           <span className="mark-tile">
@@ -296,7 +468,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         </div>
         <div className="grow" />
         <button className="icon-btn" onClick={() => ui({ t: "palette" })} title="Command palette (⌘K)" aria-label="Command palette">
-          <Icon name="search" />
+          <Icon name="command" />
         </button>
         <button className="icon-btn" onClick={onCollapse} title="Close sidebar (⌘B)" aria-label="Close sidebar">
           <Icon name="panel" />
@@ -322,24 +494,27 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         </div>
         {projOpen && (
           <div className="proj-list">
-            {projects.length === 0 && <div className="sb-empty">No projects yet</div>}
             {projects.map((p) => (
-              <ProjectRow key={p.id} p={p} active={p.id === activeId} status={status[p.id]} />
+              <ProjectRow key={p.id} p={p} active={p.id === projectActive} status={projStatus(p.id)} />
             ))}
-            <button className="sb-item subtle" onClick={openFolder}>
-              <Icon name="folderPlus" /> Open folder…
-            </button>
+            {projects.length === 0 && (
+              <button className="sb-item subtle" onClick={openFolder}>
+                <Icon name="folderPlus" /> Open a project folder…
+              </button>
+            )}
           </div>
         )}
         <div className="sb-section">
-          <span className="sb-sec-h static">Sessions{st?.project ? <span className="faint"> · {st.project}</span> : null}</span>
+          <span className="sb-sec-h static">Sessions</span>
           {view.id && (
             <button className="icon-btn sm" title="New section" aria-label="New section" onClick={newSection}>
               <Icon name="plus" />
             </button>
           )}
         </div>
-        {view.id && <Sessions view={view} />}
+        {/* Keyed by project (a child session's parent, so opening a child doesn't remount and blank the list): each one starts from
+            its cached list, and a late reply for the previous project can't land in this one. */}
+        {projectActive && <Sessions key={projectActive} pid={projectActive} view={view} />}
       </div>
       <div className="sb-foot">
         <button className="foot-btn" onClick={() => openSettings()} title="Settings (⌘,)">

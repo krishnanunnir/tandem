@@ -5,12 +5,12 @@
  */
 
 import type { WireEvent } from "./types";
-import { storage } from "./util";
 
 export interface DesktopBridge {
   pickFolder(): Promise<string | null>;
   openExternal(url: string): void;
-  notify(title: string, body: string): void;
+  /** Resolves true when the user clicks the notification. */
+  notify(title: string, body: string): Promise<boolean> | void;
   setBadge(n: number): void;
   platform?: string;
 }
@@ -40,7 +40,7 @@ export class CallError extends Error {
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? "";
 const placeholder = (v: string) => /^__HARNESS_[A-Z]+__$/.test(v);
 
-const pageToken = (() => {
+const token = (() => {
   const v = meta("harness-token");
   return placeholder(v) ? "" : v;
 })();
@@ -51,29 +51,6 @@ export const VERSION = (() => {
 
 const bridge: HarnessBridge | undefined = typeof window !== "undefined" ? window.harness : undefined;
 export const desktop: DesktopBridge | undefined = bridge?.desktop;
-export const isElectron = !!bridge;
-
-let token = pageToken || (storage.get<string>("deviceToken", "") ?? "");
-
-/** True for a paired phone or tablet (LAN browser): a narrower API than the desktop. */
-export const isPairedDevice = () => !bridge && !pageToken;
-
-/** True when this is a LAN browser without a device token yet. */
-export function needsPairing() {
-  return !bridge && !token;
-}
-
-export async function pair(code: string, name: string): Promise<void> {
-  const r = await fetch("/api/pair", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, name }),
-  });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok || !data.token) throw new CallError(data.error || `Pairing failed (HTTP ${r.status})`, "pair", r.status);
-  token = data.token;
-  storage.set("deviceToken", token);
-}
 
 /** Methods the backend reported as unknown; features check this to degrade gracefully. */
 export const unavailable = new Set<string>();
@@ -88,12 +65,6 @@ export async function call<T = any>(method: string, params: object = {}): Promis
       body: JSON.stringify({ method, params }),
     });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 401 && !pageToken && token) {
-      // Revoked device token: forget it and ask to pair again.
-      storage.set("deviceToken", "");
-      token = "";
-      authListeners.forEach((f) => f());
-    }
     if (!r.ok) throw new CallError(data.error || `HTTP ${r.status}`, data.code ?? (r.status === 404 ? "not_found" : undefined), r.status);
     return data.result as T;
   } catch (err: any) {
@@ -111,12 +82,6 @@ export async function tryCall<T>(method: string, params: object, fallback: T): P
     return fallback;
   }
 }
-
-const authListeners = new Set<() => void>();
-export const onAuthLost = (f: () => void) => {
-  authListeners.add(f);
-  return () => void authListeners.delete(f);
-};
 
 export type ConnState = "connecting" | "open" | "down";
 const connListeners = new Set<(s: ConnState) => void>();

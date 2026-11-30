@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { CRED_KEY_ENV, credentialKeyFromEnv, EncryptedCredentialStore } from "../src/credentials.ts";
+import { CompositeCredentialStore, CRED_KEY_ENV, credentialKeyFromEnv, EncryptedCredentialStore, piAuthStorage } from "../src/credentials.ts";
 
 function tmpFile() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-cred-"));
@@ -111,19 +111,61 @@ test("credentialKeyFromEnv reads and removes the key", () => {
   assert.equal(process.env[CRED_KEY_ENV], undefined);
 });
 
-test("App uses the encrypted store when a key is provided and imports pi's auth.json once", async () => {
+test("App uses the encrypted store only for Tandem-only providers; auth.json stays the source for pi's", async () => {
   const { randomBytes } = await import("node:crypto");
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "harness-app-cred-"));
   fs.mkdirSync(path.join(base, "agent"), { recursive: true });
   fs.writeFileSync(path.join(base, "agent", "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: "sk-test-123" } }));
-  process.env.HARNESS_CRED_KEY = randomBytes(32).toString("base64");
+  const key = randomBytes(32);
+  // A stale copy left by the old copy-in must be dropped, never used.
+  const encFile = path.join(base, "h", "credentials.enc");
+  await new EncryptedCredentialStore(encFile, key).modify("anthropic", async () => ({ type: "api_key", key: "sk-stale" }));
+  process.env.HARNESS_CRED_KEY = key.toString("base64");
   const { App } = await import("../src/app.ts");
   const app = await App.create({ offline: true, agentDir: path.join(base, "agent"), storeFile: path.join(base, "h", "state.json") });
   assert.equal(app.credentialStorage, "keychain");
   assert.equal(process.env.HARNESS_CRED_KEY, undefined); // never visible to tools
   const models = await app.listModels();
   assert.ok(models.providers.find((p: any) => p.id === "anthropic")?.stored);
-  const enc = fs.readFileSync(path.join(base, "h", "credentials.enc"), "utf8");
-  assert.ok(!enc.includes("sk-test-123"));
+  assert.deepEqual(await new EncryptedCredentialStore(encFile, key).list(), []);
   await app.dispose();
+});
+
+async function composite() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-composite-"));
+  const authPath = path.join(dir, "agent", "auth.json");
+  fs.mkdirSync(path.dirname(authPath), { recursive: true });
+  const oauth = { type: "oauth", access: "acc-pi", refresh: "ref-pi", expires: 1 };
+  fs.writeFileSync(authPath, JSON.stringify({ anthropic: oauth }));
+  const local = new EncryptedCredentialStore(path.join(dir, "credentials.enc"), crypto.randomBytes(32));
+  await local.modify("anthropic", async () => ({ type: "oauth", access: "acc-old", refresh: "ref-dead", expires: 1 }));
+  const store = new CompositeCredentialStore(await piAuthStorage(authPath), local);
+  return { authPath, local, store, oauth };
+}
+
+test("composite: a provider in auth.json is read from there, not the older encrypted copy", async () => {
+  const { store, oauth } = await composite();
+  assert.deepEqual(await store.read("anthropic"), oauth);
+  assert.deepEqual((await store.list()).map((c) => c.providerId), ["anthropic"]);
+});
+
+test("composite: a refreshed credential for an auth.json provider is written to auth.json", async () => {
+  const { authPath, local, store } = await composite();
+  const next = { type: "oauth", access: "acc-new", refresh: "ref-new", expires: 2 } as const;
+  await store.modify("anthropic", async (cur: any) => {
+    assert.equal(cur.refresh, "ref-pi");
+    return next;
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(authPath, "utf8")).anthropic, next);
+  assert.equal(((await local.read("anthropic")) as any).refresh, "ref-dead"); // untouched; dropShadowed removes it
+  await store.dropShadowed();
+  assert.equal(await local.read("anthropic"), undefined);
+});
+
+test("composite: a Tandem-only provider goes to the encrypted store", async () => {
+  const { authPath, local, store } = await composite();
+  await store.modify("openrouter", async () => ({ type: "api_key", key: "sk-or-fake" }));
+  assert.deepEqual(await local.read("openrouter"), { type: "api_key", key: "sk-or-fake" });
+  assert.equal(JSON.parse(fs.readFileSync(authPath, "utf8")).openrouter, undefined);
+  assert.deepEqual((await store.list()).map((c) => c.providerId).sort(), ["anthropic", "openrouter"]);
 });

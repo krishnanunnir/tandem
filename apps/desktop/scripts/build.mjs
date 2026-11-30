@@ -139,8 +139,6 @@ const configs = [
     },
     define: {
       __HARNESS_SIDECAR_VERSION__: JSON.stringify(sidecarPkg.version),
-      // features/plugins.ts: bundled plugins live in dist/plugins (copied below).
-      __HARNESS_PLUGINS_REL__: JSON.stringify("plugins"),
     },
     plugins: [externalizeBinary, externalReport],
   },
@@ -148,9 +146,6 @@ const configs = [
 
 fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(dist, { recursive: true });
-// Runtime data the sidecar reads relative to itself.
-const pluginsSrc = path.join(sidecarDir, "plugins");
-if (fs.existsSync(pluginsSrc)) fs.cpSync(pluginsSrc, path.join(dist, "plugins"), { recursive: true });
 const t0 = performance.now();
 
 if (watch) {

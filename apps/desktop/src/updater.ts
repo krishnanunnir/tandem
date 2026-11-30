@@ -66,7 +66,15 @@ export function startUpdater(send: (s: UpdateStatus) => void) {
   updater.on("update-available", (i: any) => send({ state: "available", version: i?.version }));
   updater.on("download-progress", (p: any) => send({ state: "downloading", percent: Math.round(p?.percent ?? 0) }));
   updater.on("update-downloaded", (i: any) => send({ state: "ready", version: i?.version }));
-  updater.on("error", (err: any) => send({ state: "error", message: String(err?.message ?? err).slice(0, 300) }));
+  // A 404 means the feed has no published release (none yet, or a private repo): nothing to update to, not a failure.
+  const noFeed = (err: any) => /\b404\b/.test(String(err?.message ?? err));
+  updater.logger = {
+    info() {},
+    debug() {},
+    warn: (m: unknown) => console.warn(`[updater] ${String(m).split("\n")[0]}`),
+    error: (m: unknown) => !noFeed(m) && console.error(`[updater] ${String(m).split("\n")[0]}`),
+  };
+  updater.on("error", (err: any) => send(noFeed(err) ? { state: "none" } : { state: "error", message: String(err?.message ?? err).slice(0, 300) }));
   const check = () => updater.checkForUpdates().catch(() => {});
   setTimeout(check, Number(process.env.HARNESS_UPDATE_DELAY_MS) || 15_000);
   setInterval(check, 6 * 60 * 60 * 1000).unref();

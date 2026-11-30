@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { MODE_INFO, MODE_ORDER, applyState, act, compact, loadModels, openSettings, setMode, ui } from "../actions";
-import type { ModelsList, Mode, State } from "../types";
+import { app, useApp } from "../store";
+import type { ModelsList, Mode, Project, State } from "../types";
 import { cx, fmtTokens } from "../util";
 import { Popover } from "./common";
+import { openFolder } from "./Sidebar";
 
 export function confirmBypass() {
   return confirm("Bypass permissions lets every command and edit run without asking. Continue?");
@@ -36,21 +38,6 @@ export function ModePopover({ anchor, mode, onClose }: { anchor: HTMLElement; mo
           </button>
         ))}
         <div className="pop-sep" />
-        <button
-          className="pop-i"
-          onClick={() => {
-            onClose();
-            ui({ t: "goal" });
-          }}
-        >
-          <Icon name="target" className="ck muted-ic" />
-          <span>
-            <div>Goal…</div>
-            <div className="muted" style={{ fontSize: 12, whiteSpace: "normal" }}>
-              Keep working in rounds until acceptance criteria are met.
-            </div>
-          </span>
-        </button>
         <button
           className="pop-i"
           onClick={() => {
@@ -217,5 +204,80 @@ export function ContextRing({ state, onClick }: { state: State; onClick: (el: HT
         <circle className="fg" cx="10" cy="10" r="7.5" fill="none" strokeWidth="2.4" strokeDasharray="47.12" strokeDashoffset={47.12 * (1 - pct / 100)} />
       </svg>
     </button>
+  );
+}
+
+/** Project folder for the composer: pick a folder once, then switch between recent ones in one click. */
+export function FolderButton() {
+  const { projects, activeId, status } = useApp();
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const cur = projects.find((p) => p.id === activeId);
+  return (
+    <>
+      <button className="folder-btn" title={cur ? cur.path : "Open a project folder"} aria-haspopup="listbox" aria-expanded={!!anchor} onClick={(e) => setAnchor(e.currentTarget)}>
+        <Icon name="folder" />
+        <span className="nm">{cur ? cur.name : "Choose folder"}</span>
+        <Icon name="chevdown" className="chev" />
+      </button>
+      {anchor && <FolderPopover anchor={anchor} projects={projects} activeId={activeId} status={status} onClose={() => setAnchor(null)} />}
+    </>
+  );
+}
+
+function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor: HTMLElement; projects: Project[]; activeId: string | null; status: Record<string, { busy: boolean; approvals: number }>; onClose: () => void }) {
+  const [f, setF] = useState("");
+  const [sel, setSel] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => void setTimeout(() => input.current?.focus(), 0), []);
+  const items = useMemo(() => {
+    const q = f.trim().toLowerCase();
+    return projects.filter((p) => !q || `${p.name} ${p.path}`.toLowerCase().includes(q));
+  }, [projects, f]);
+  // The last row is "Open folder…".
+  const count = items.length + 1;
+  const pick = (i: number) => {
+    onClose();
+    if (i >= items.length) void openFolder();
+    else app.activate(items[i].id);
+  };
+  const home = (p: string) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={340}>
+      {projects.length > 4 && (
+        <div className="pop-search">
+          <input
+            ref={input}
+            placeholder="Search folders"
+            spellCheck={false}
+            value={f}
+            onChange={(e) => (setF(e.target.value), setSel(0))}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, count - 1)));
+              if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
+              if (e.key === "Enter") (e.preventDefault(), pick(sel));
+            }}
+          />
+        </div>
+      )}
+      <div className="pop-list" role="listbox" aria-label="Project folders">
+        {items.length > 0 && <div className="pop-h">Recent</div>}
+        {f && !items.length && <div className="sb-empty">No folders match</div>}
+        {items.map((p, i) => (
+          <button key={p.id} role="option" aria-selected={p.id === activeId} className={cx("pop-i folder-i", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => pick(i)} title={p.path}>
+            {p.id === activeId ? <Icon name="check" className="ck" /> : <span className="sp" />}
+            <span className="folder-txt">
+              <span className="txt">{p.name}</span>
+              <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
+            </span>
+            {status[p.id]?.approvals ? <span className="badge-count">{status[p.id].approvals}</span> : status[p.id]?.busy ? <span className="busy-dot" title="Working" /> : null}
+          </button>
+        ))}
+        <div className="pop-div" />
+        <button className={cx("pop-i", sel === items.length && "sel")} onMouseEnter={() => setSel(items.length)} onClick={() => pick(items.length)}>
+          <Icon name="folderPlus" />
+          <span className="txt">Open folder…</span>
+        </button>
+      </div>
+    </Popover>
   );
 }

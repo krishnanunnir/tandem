@@ -33,6 +33,39 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
     if (denied) {
       return fauxAssistantMessage("Understood — I stopped there and didn't make that change. Tell me how you'd like to proceed.");
     }
+    // Agents: the lead delegates, each agent runs this same script on its own prompt.
+    if (ask.startsWith("demo-agent:")) {
+      return step === 0
+        ? fauxAssistantMessage([fauxToolCall("ls", { path: "." })], { stopReason: "toolUse" })
+        : fauxAssistantMessage("Listed the project root; nothing else needed. Report done.");
+    }
+    if (ask.startsWith("demo-write:")) {
+      return step === 0
+        ? fauxAssistantMessage([fauxToolCall("write", { path: "AGENT_NOTES.md", content: "# Notes from an agent\n" })], { stopReason: "toolUse" })
+        : fauxAssistantMessage("Tried to write AGENT_NOTES.md; see the tool result for whether it was allowed.");
+    }
+    if (/\breviewer\b/.test(ask) && !/<task-notification>/.test(ask)) {
+      return step === 0
+        ? fauxAssistantMessage([fauxToolCall("Agent", { description: "Write review notes", prompt: "demo-write: record notes", subagent_type: "reviewer", run_in_background: false })], { stopReason: "toolUse" })
+        : fauxAssistantMessage("The reviewer agent reported back.");
+    }
+    if (/<task-notification>|<child-session/.test(ask)) {
+      return fauxAssistantMessage("The background agent finished and reported back; its result is in the notification above.");
+    }
+    if (/\bsession\b/.test(ask)) {
+      return step === 0
+        ? fauxAssistantMessage([fauxToolCall("start_session", { title: "Tidy the docs", prompt: "demo-agent: tidy the docs folder", initiation: "offer" })], { stopReason: "toolUse" })
+        : fauxAssistantMessage("Done: see the tool result above for what happened to the session offer.");
+    }
+    if (/\b(agents?|delegate)\b/.test(ask)) {
+      return step === 0
+        ? fauxAssistantMessage([
+          fauxText("I'll hand this to two agents: one in the foreground and one in the background."),
+          fauxToolCall("Agent", { description: "Explore the layout", prompt: "demo-agent: list the project root", subagent_type: "Explore" }),
+          fauxToolCall("Agent", { description: "Background survey", prompt: "demo-agent: survey in the background", run_in_background: true }),
+        ], { stopReason: "toolUse" })
+        : fauxAssistantMessage("The Explore agent reported back; the background agent will notify me when it is done.");
+    }
     if (/^(hi|hello|hey)\b/.test(ask)) {
       return fauxAssistantMessage([fauxText("Hi! I'm running on the **offline demo model**. Ask me to explore or change something and I'll show you how tools, diffs and approvals work.")]);
     }
@@ -56,7 +89,7 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
     if (step === 3) {
       return fauxAssistantMessage([
         fauxText("Let me double-check the result."),
-        fauxToolCall("bash", { command: "wc -l NOTES.md && git status --short 2>/dev/null | head -5" }),
+        fauxToolCall("bash", { command: "wc -l NOTES.md && git status --short 2>/dev/null | head -5", description: "Count note lines and list changed files" }),
       ], { stopReason: "toolUse" });
     }
     return fauxAssistantMessage([

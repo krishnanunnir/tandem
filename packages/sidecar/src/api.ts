@@ -56,7 +56,7 @@ const optStr = (v: unknown, name: string, max = 200_000) => (v === undefined || 
 /** Resolve the Host a project-scoped call targets. */
 const host = (p: Params, app: App): Promise<Host> => app.host(optStr(p.projectId, "projectId", 64));
 
-/** Registry of extra methods contributed by feature modules (plugins, MCP, LAN, importers…). */
+/** Registry of extra methods contributed by feature modules (MCP, providers, workspace…). */
 const extra = new Map<string, Handler>();
 export function registerMethod(name: string, fn: Handler) {
   extra.set(name, fn);
@@ -178,7 +178,7 @@ const methods: Record<string, Handler> = {
       section = p.section ? str(p.section, "section", 64) : "";
       if (section && !h.sections().some((x) => x.id === section)) throw new ApiError("not_found", "unknown section");
     }
-    h.setSessionFlags(known.path, { pinned: p.pinned, archived: p.archived, section });
+    h.setSessionFlags(known.path, { pinned: p.pinned === undefined ? undefined : !!p.pinned, archived: p.archived === undefined ? undefined : !!p.archived, section });
     return h.listSessions();
   },
   "sections.list": async (p, app) => (await host(p, app)).sections(),
@@ -231,5 +231,3 @@ export async function dispatch(app: App, method: string, params: Params = {}): P
   return fn(params, app);
 }
 
-// Feature modules that contribute methods through registerMethod.
-import "./importers/index.ts";

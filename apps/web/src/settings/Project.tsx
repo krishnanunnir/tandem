@@ -3,11 +3,11 @@ import { Icon } from "../icons";
 import { act, applyState } from "../actions";
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
-import type { PluginInfo, Project, State } from "../types";
-import { VERSION, call, tryCall } from "../transport";
-import { applyPluginTheme, setTheme, useTheme } from "../theme";
+import type { Project, State } from "../types";
+import { VERSION, call } from "../transport";
+import { setTheme, useTheme } from "../theme";
 import type { ThemePref } from "../theme";
-import { MOD, cx, fmtTokens, storage } from "../util";
+import { MOD, cx, fmtTokens } from "../util";
 import { Switch } from "../components/common";
 import { COMMANDS } from "../components/Composer";
 import { useCall } from "./useCall";
@@ -149,12 +149,6 @@ function UpdatesSection() {
 
 export function AppearancePane() {
   const { pref } = useTheme();
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [active, setActive] = useState<string | null>(() => storage.get<{ id: string } | null>("pluginTheme", null)?.id ?? null);
-  useEffect(() => {
-    tryCall<PluginInfo[]>("plugins.list", {}, []).then((l) => setPlugins(Array.isArray(l) ? l : []));
-  }, []);
-  const themes = plugins.filter((p) => p.enabled).flatMap((p) => (p.contributes?.themes ?? []).map((t) => ({ ...t, plugin: p })));
   return (
     <>
       <h3>Theme</h3>
@@ -171,39 +165,6 @@ export function AppearancePane() {
           </button>
         ))}
       </div>
-      <h3>Plugin themes</h3>
-      {!themes.length ? (
-        <p className="muted">Enable a plugin that contributes a theme (Settings → Plugins) to see it here.</p>
-      ) : (
-        <>
-          <button className={cx("mode-card", !active && "on")} onClick={() => (applyPluginTheme(null), setActive(null))}>
-            <Icon name="palette" />
-            <span><div className="t">Tandem default</div><div className="d">The built-in warm palette.</div></span>
-          </button>
-          {themes.map((t) => {
-            const id = `${t.plugin.id}:${t.id}`;
-            return (
-              <button
-                key={id}
-                className={cx("mode-card", active === id && "on")}
-                onClick={async () => {
-                  try {
-                    const css = /[{}]/.test(t.css ?? "") ? t.css! : (await call<{ content: string }>("plugins.asset", { id: t.plugin.id, kind: "theme", name: t.id })).content;
-                    applyPluginTheme(id, css);
-                    setActive(id);
-                    if ((t as any).dark !== undefined) setTheme((t as any).dark ? "dark" : "light");
-                  } catch (e: any) {
-                    toast(e.message);
-                  }
-                }}
-              >
-                <Icon name="palette" />
-                <span><div className="t">{t.name}</div><div className="d">from {t.plugin.name}</div></span>
-              </button>
-            );
-          })}
-        </>
-      )}
       <UpdatesSection />
     </>
   );

@@ -6,7 +6,7 @@ transport-neutral API: `call(method, params) → result` and an **event stream**
 | Transport | Used by | Commands | Events |
 |---|---|---|---|
 | stdio NDJSON (`harness --stdio`) | Electron main process | `{"id","method","params"}` → `{"id","result"}` / `{"id","error":{"code","message"}}` | `{"events":[…]}` lines |
-| HTTP | browser + LAN Web UI | `POST /api/call {"method","params"}` → `{"result"}` / `{"error","code"}` | `GET /api/stream` (SSE, each `data:` is a JSON array of events) |
+| HTTP | browser (loopback) | `POST /api/call {"method","params"}` → `{"result"}` / `{"error","code"}` | `GET /api/stream` (SSE, each `data:` is a JSON array of events) |
 
 The Electron preload exposes the same shape to the renderer:
 
@@ -29,9 +29,7 @@ it dies reject with code `sidecar_exited`.
 
 HTTP auth: header `X-Harness-Token` (or `?token=` for SSE). The page served on
 loopback embeds the token as the literal `__HARNESS_TOKEN__` (renderer reads it from
-`<meta name="harness-token" content="__HARNESS_TOKEN__">`). LAN browsers get an empty
-token and must pair: `POST /api/pair {"code":"123456","name":"iPad"}` → `{"token"}`; store
-it and use it like the loopback token.
+`<meta name="harness-token" content="__HARNESS_TOKEN__">`).
 
 Project-scoped methods take `projectId` (optional: defaults to the most recently
 opened project). Every event emitted by a project carries `p: projectId`.
@@ -71,8 +69,6 @@ opened project). Every event emitted by a project carries `p: projectId`.
 | `mode.set` | `{mode: "ask"|"acceptEdits"|"plan"|"bypass"}` | `State` |
 | `model.set` / `thinking.set` | `{provider, id}` / `{level}` | `State` |
 | `compact` | `{instructions?}` | `State` |
-| `goal.set` | `{objective, criteria: string[], maxRounds?}` | `State` (starts the goal run) |
-| `goal.stop` / `goal.clear` | – | `State` |
 | `plan.save` / `plan.list` | `{markdown, title?}` / – | `{path}` / `[{path,title,modified}]` (`.pi/plan/*.md`) |
 
 ### Sessions (project-scoped)
@@ -95,10 +91,78 @@ opened project). Every event emitted by a project carries `p: projectId`.
 |---|---|---|
 | `orchestrate.start` | `{objective, workers:[{title, task}]}` | `{runId}`; progress as `worker` events |
 | `orchestrate.stop` | `{runId}` | `{ok}` |
+| `children.list` | – | `[{id, parentId, title, status, sessionFile?, model?}]` live child sessions |
+| `children.stop` | `{id}` | `children.list` result (disposes the child; its transcript stays nested under the parent) |
 
-The model can also call the **`subagent`** tool itself (`{task, title?}` or
-`{tasks:[{title, task}]}` for parallel work). Each subagent runs in its own child
-session (listed under the parent) and streams `subagent` events.
+The model delegates with the same tools as Claude Code. **`Agent`**
+`{description, prompt, subagent_type?, model?, run_in_background?, isolation?}` starts
+one agent per call (several calls in one message run in parallel). `subagent_type` is
+`general-purpose` (default), `Explore` or `Plan` (both read-only), or a custom agent
+from `~/.claude/agents/**/*.md` or, in a trusted project, `.claude/agents/**/*.md`
+(project files win). Frontmatter: `name` (at most 256 characters, no `:`, not starting
+with `-`), `description`, `tools` and `disallowedTools` (comma or YAML list;
+`disallowedTools` applies first), `model`, `background`, `isolation: worktree`,
+`maxTurns` (stops the agent after that many turns and returns what it has),
+`omitClaudeMd`, `effort` (the agent's thinking level), `permissionMode` (`default`/`manual`,
+`acceptEdits`, `plan`, `bypassPermissions`, `dontAsk` which refuses whatever would ask, and
+`auto`, which runs as `default` here; ignored while the session is in bypass or accept-edits
+mode), `skills` (their full text goes in the agent's context at start), `memory` (`user`,
+`project` or `local`: a folder under `.claude/agent-memory[-local]/<name>` or
+`~/.claude/agent-memory/<name>`, with MEMORY.md's first 200 lines in the prompt and read,
+write and edit turned on), `mcpServers` (configured server names or inline `{name: config}`
+definitions; without it the agent gets the session's MCP servers), `hooks` (command hooks
+for `PreToolUse`, `PostToolUse` and `Stop`, run as SubagentStop, with Claude Code's JSON
+stdin and exit-code-2 protocol) and `color` (shown in the Agents panel); other fields,
+such as `initialPrompt`, which only applies to an agent run as the main session, are ignored. The body is the agent's system prompt, which
+replaces the main one. Explore and Plan leave out project instructions. Custom agents
+started by the session run in the background unless `run_in_background: false`
+(`background: true` always does). A `deny` policy for `Agent(<type>)` removes that type. `model` takes an alias (`sonnet`, `haiku`…),
+`provider/id` or `inherit`. `isolation: "worktree"` runs the agent in a new git worktree
+at `.claude/worktrees/agent-<id>` on branch `worktree-agent-<id>`; the worktree is removed
+afterwards if nothing changed, otherwise its path and branch are in the result; the
+worktree starts from the default branch (`origin/HEAD`, else `HEAD`). Agents get
+`Agent`, `SendMessage` and `TaskStop` for agents of their own, up to 3 levels deep
+(an agent whose `tools` leave out `Agent` cannot nest), but never the session tools; a
+nested background agent's note goes to the agent that started it while it runs,
+otherwise to the session. At most 20 agents run at once ("Concurrent subagent limit
+reached"). `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` and `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`
+change the two limits, as in Claude Code. An agent's permission prompts appear in the
+session and name the agent; declining refuses only that call. On an API error the result is the agent's partial output, or "Agent
+terminated early due to an API error: …". The result ends with `agentId: …` and
+`<usage>subagent_tokens, tool_uses, duration_ms</usage>`. A background agent returns at
+once and later posts a `<task-notification>`. **`SendMessage`** `{to, message}` reaches
+a running agent at its next tool round, or resumes a finished one in the background
+with its context; **`TaskStop`** `{task_id}` stops a running agent, which then refuses
+further messages. None of these ask for
+approval (the agent's own tool calls do). Each agent runs in its own session (listed
+under the parent) and streams `subagent` events.
+
+**Started sessions** are full sessions a parent's agent starts with **`start_session`**
+(`{title, prompt, model?, context?, use_worktree?, report_back?, initiation?}`; `context: "fork"`
+starts it from a copy of the parent's conversation, `"fresh"` is the default;
+`use_worktree` runs it in its own worktree, removed on `stop_session` if unchanged).
+`initiation` works like the desktop app's: `offer` (default) shows the user an approval
+card with **New session** / **Do it here** in every permission mode and waits (on "Do
+it here" the agent is told to do the task itself); `user_asked` starts it at once;
+`own_initiative` returns at once with a `proposal_id` and leaves the card up, starting
+the session if the user accepts it later (an unanswered proposal expires after a week). The parent drives it with `SendMessage` (`to` is the
+session id), **`list_sessions`** (`{session_id?}`) and **`stop_session`**
+(`{session_id}`). A session's id works as a `projectId` for every project-scoped
+method, so the UI opens it like any session; its `State` carries
+`child: {parentId, title, reportBack}`. A started session has `SendMessage` and
+`TaskStop` for its own agents, but not `start_session`.
+
+Notes: when a started session ends a turn, a `<child-session id title>…</child-session>`
+note with the first 400 characters of its reply goes to the parent (unless
+`report_back` is false); background agents post `<task-notification>`s. Notes from
+turns the parent started wake it, as one follow-up message, once the parent is idle
+and nothing it started is still working. Notes from turns the user drove in the
+session, or that were stopped or failed, wait for the parent's next turn, as do all
+notes after 8 wake-ups in a row with no turn from the user. The UI shows each note as
+a one-line notice. After a restart, `SendMessage` and `list_sessions` reopen a session
+(and its worktree) from the parent's transcript, including sessions started with the
+earlier `session_start` tool. The UI still labels the earlier tool names (`subagent`,
+`session_*`) in old transcripts.
 
 ### Workspace (project-scoped)
 | method | params | result |
@@ -121,16 +185,6 @@ session (listed under the parent) and streams `subagent` events.
 | `mcp.list` | `{projectId?}` | `[{name, scope:"user"|"project", command?, args?, url?, status, tools, error?}]` |
 | `mcp.add` / `mcp.remove` | `{name, scope, command?, args?, url?, env?, headers?, description?}` / `{name, scope}` | `mcp.list` result |
 | `mcp.setEnabled` | `{name, scope, enabled}` | `mcp.list` result |
-| `plugins.list` | – | `[{id, name, version, description, enabled, contributes, source}]` |
-| `plugins.marketplace` | – | `[{id, name, description, source, installed}]` |
-| `plugins.install` / `plugins.uninstall` / `plugins.setEnabled` | `{source}` (folder, `.piplug`, git URL, `bundled:<id>`) / `{id}` / `{id, enabled}` | `plugins.list` result |
-| `plugins.asset` | `{id, kind: "theme"|"panel", name}` | `{content}` (CSS or HTML of an enabled plugin) |
-| `import.scan` | `{projectId?}` | `[{source:"claude-code"|"codex"|"opencode", path, cwd, title, modified, messages, imported, importedAs?, matchesProject}]` (project matches first) |
-| `import.run` | `{items:[{source, path}], projectId?, force?}` | `{imported:[{path, title, skipped?}], failed?}` (only sources a scan finds) |
-| `services.list` / `services.logs` | – / `{key}` | plugin services `[{key, pluginId, id, status, pid, restarts}]` / `{lines}` |
-| `bus.publish` | `{topic, data, from?}` | `{ok}` (≤ 64 KB JSON; topics `[\w.:-]{1,100}`) |
-| `mcpControl.status` / `.enable` / `.disable` | – | `{enabled, url, configFile}` |
-| `lan.status` / `lan.enable` / `lan.disable` / `lan.newCode` / `lan.revoke` | – / `{port?}` / – / – / `{id}` | `{enabled, urls, code, expiresAt, devices}` |
 
 ## Events
 
@@ -150,20 +204,16 @@ Every event is `{t: string, p?: projectId, ...}`.
 | `queue` | `steering, followUp` | queued messages |
 | `compaction` / `retry` / `error` | … | |
 | `sessions_changed` | – | session list changed (flags, new files) |
-| `goal` | `goal: {objective, criteria:[{text, met}], status, round, maxRounds, note?}` | goal progress |
 | `subagent` | `id, parentToolCallId, title, status, sessionFile?, text?, tools?` | subagent progress |
+| `children` | `children` | live child sessions changed (no `p`) |
 | `worker` | `runId, id, title, status, sessionFile?, summary?` | orchestrator worker progress |
 | `oauth` | `flowId, kind: "url"|"prompt"|"progress"|"done"|"error", url?, message?, promptType?` | provider sign-in flow |
-| `lan` | `status` | LAN Web UI status changed |
 | `sidecar` | `state: "starting"\|"ready"\|"restarting"\|"stopped"\|"failed", restarts, pid?, startupMs?, exitCode?, signal?, retryInMs?, error?` | desktop only: sidecar process status (after `ready` following a restart, re-fetch state) |
-| `plugins` | – | installed plugins changed |
-| `services` | `services` | plugin service status changed |
-| `bus` | `topic, data, from` | message-bus message (from the UI, a plugin frame or a service) |
 | `update` | `state, version?, percent?, message?` | desktop auto-update progress (Electron only) |
 
 `State` = `{projectId, cwd, project, branch, sessionId, sessionFile, name, model, thinking,
 thinkingLevels, busy, compacting, queue, context, stats, mode, rules, trust, tools,
-autoCompaction, modelError, goal?, interrupted?}`.
+autoCompaction, modelError, interrupted?}`.
 
 Wire messages (snapshot / `msg` / `a_end`) are `{role: "user", text, images}`,
 `{role: "assistant", blocks: [{k:"text",text}|{k:"thinking",text}|{k:"tool",id,name,args}], stop, error, usage, model}`,

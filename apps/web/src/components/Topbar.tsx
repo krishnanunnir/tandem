@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
-import { act, applyState, newSession, onUi, pcall, renameSession, setMode } from "../actions";
+import { act, applyState, newSession, onUi, pcall, renameSession } from "../actions";
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import type { State } from "../types";
@@ -156,8 +156,31 @@ export function Banners({ view }: { view: ProjectView }) {
   const st = view.state;
   if (!st) return null;
   const interrupted = !!st.interrupted && !view.busy;
+  // A side session is the user's own, just in a host of its own: no "Child of" strip.
+  const child = st.child?.side ? undefined : st.child;
+  const parentName = child ? (app.project(child.parentId).getSnapshot().state?.name || "parent session").replace(/^\s*↳\s*/, "") : "";
+  // Bypass mode has no banner: the composer's mode pill already shows it in red.
   return (
     <div className="banner-wrap">
+      {child && (
+        // Standing states, not alerts: one slim line instead of a card each.
+        <div className="strip">
+          {child && (
+            <span className="strip-i" title={`A child session started by “${parentName}”.${child.reportBack ? " Its replies go back to that session’s agent." : ""} You can also talk to it here.`}>
+              <Icon name="orchestrate" />
+              <span className="strip-t">
+                Child of <b>{parentName}</b>
+              </span>
+              <button className="link" onClick={() => app.activate(child.parentId)}>
+                Back
+              </button>
+              <button className="link" onClick={() => act("children.stop", { id: view.id }, "Child session stopped")}>
+                Stop
+              </button>
+            </span>
+          )}
+        </div>
+      )}
       {interrupted && (
         <div className="banner info">
           <Icon name="pause" />
@@ -196,15 +219,6 @@ export function Banners({ view }: { view: ProjectView }) {
             }}
           >
             Trust &amp; load
-          </button>
-        </div>
-      )}
-      {st.mode === "bypass" && (
-        <div className="banner danger">
-          <Icon name="bolt" />
-          <span className="grow">Bypass mode: every tool call runs without asking.</span>
-          <button className="btn-sm" onClick={() => setMode("ask")}>
-            Switch to Ask
           </button>
         </div>
       )}

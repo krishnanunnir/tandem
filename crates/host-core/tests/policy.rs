@@ -53,6 +53,17 @@ fn edits_ask_in_ask_mode_and_run_in_accept_edits_except_sensitive_files() {
 }
 
 #[test]
+fn delegation_tools_never_ask_like_guard_ts() {
+    let t = tmp();
+    let c = core(&t);
+    for tool in ["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"] {
+        for mode in ["ask", "plan", "acceptEdits"] {
+            assert_eq!(action(&c, tool, json!({"prompt": "x"}), mode), "allow", "{tool} in {mode}");
+        }
+    }
+}
+
+#[test]
 fn plan_mode_refuses_anything_that_changes_state() {
     let t = tmp();
     let c = core(&t);

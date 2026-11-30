@@ -25,17 +25,12 @@ export default function Palette({ onClose }: { onClose: () => void }) {
   const [sel, setSel] = useState(0);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [models, setModels] = useState<ModelsList | null>(null);
-  const [widgets, setWidgets] = useState<{ pluginId: string; id: string; title: string; width?: number; height?: number; plugin: string }[]>([]);
   const list = useRef<HTMLDivElement>(null);
   const pid = app.v.activeId;
 
   useEffect(() => {
     if (pid) call<SessionInfo[]>("sessions.list", { projectId: pid }).then((r) => setSessions(Array.isArray(r) ? r : []), () => {});
     loadModels().then(setModels);
-    call<any[]>("plugins.list").then(
-      (list) => setWidgets((Array.isArray(list) ? list : []).filter((p) => p.enabled).flatMap((p) => (p.contributes?.widgets ?? []).map((w: any) => ({ ...w, pluginId: p.id, plugin: p.name })))),
-      () => {},
-    );
   }, [pid]);
 
   const entries = useMemo<Entry[]>(() => {
@@ -67,10 +62,9 @@ export default function Palette({ onClose }: { onClose: () => void }) {
           if (st) applyState(st);
         },
       });
-    for (const w of widgets) out.push({ id: "g:" + w.pluginId + ":" + w.id, group: "Widgets", icon: "panel", title: `Show ${w.title}`, sub: w.plugin, run: () => ui({ t: "widget", pluginId: w.pluginId, widgetId: w.id, title: w.title, width: w.width, height: w.height }) });
     for (const [k, label, icon] of SETTINGS_TABS) out.push({ id: "t:" + k, group: "Settings", icon, title: `Settings: ${label}`, run: () => openSettings(k) });
     return out;
-  }, [sessions, models, widgets]);
+  }, [sessions, models]);
 
   const results = useMemo(() => {
     if (!q.trim()) return entries.filter((e) => e.group !== "Models" && e.group !== "Commands").slice(0, 60);

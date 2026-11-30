@@ -22,6 +22,8 @@ export interface SessionFlags {
   archived?: boolean;
   /** Id of the user section the session is filed under. */
   section?: string;
+  /** When the user last unarchived it; auto-archive counts idle time from here, so it doesn't re-archive at once. */
+  unarchived?: number;
 }
 
 /** A user-made sidebar section; its order is its index in the project's list. */
@@ -83,7 +85,10 @@ export class Store {
   setSessionFlags(file: string, flags: SessionFlags) {
     // Only fields the caller set change; undefined means "leave as is".
     const next: SessionFlags = { ...this.sessionFlags(file) };
+    const was = !!next.archived;
     for (const [k, v] of Object.entries(flags)) if (v !== undefined) (next as any)[k] = v;
+    if (was && flags.archived === false) next.unarchived = Date.now();
+    if (next.archived) delete next.unarchived;
     if (!next.pinned) delete next.pinned;
     if (!next.archived) delete next.archived;
     if (!next.section) delete next.section;

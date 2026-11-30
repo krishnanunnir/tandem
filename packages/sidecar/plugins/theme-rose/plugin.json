@@ -1,2 +1,0 @@
-{ "id": "theme-rose", "name": "Rosé theme", "version": "1.0.0", "description": "Soft rosé palette for light and dark.", "author": "Tandem",
-  "contributes": { "themes": [ { "id": "rose", "name": "Rosé", "css": "rose.css" } ] } }

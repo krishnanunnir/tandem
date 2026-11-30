@@ -88,16 +88,6 @@ test("bridge: open a project, read state, stream a demo prompt", async () => {
   assert.match(text, /offline demo model/);
 });
 
-test("bundle: bundled plugins resolve from dist/plugins", async () => {
-  const c = client();
-  await c.start();
-  const market = (await c.call("plugins.marketplace")) as any[];
-  assert.ok(market.length >= 1, "marketplace lists bundled plugins");
-  const theme = market.find((m) => m.id === "theme-nord") ?? market[0];
-  const installed = (await c.call("plugins.install", { source: theme.source })) as any[];
-  assert.ok(installed.some((p) => p.id === theme.id));
-});
-
 test("bridge: errors carry the sidecar code", async () => {
   const c = client();
   await c.start();

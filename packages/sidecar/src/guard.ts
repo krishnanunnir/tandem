@@ -25,6 +25,9 @@ export type Mode = "ask" | "acceptEdits" | "plan" | "bypass";
 export const MODES: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
 
 export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+/** Like Claude Code: delegating never asks, since each agent's own tool calls go through this guard. Starting a session still asks. */
+// start_session decides itself: an offer always asks the user (in every mode), user_asked starts at once.
+export const DELEGATION_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"]);
 export const EDIT_TOOLS = new Set(["edit", "write"]);
 
 export interface Rule {
@@ -42,6 +45,8 @@ export interface ApprovalRequest {
   warning?: string;
   /** Rule the user may save with "don't ask again"; absent when unsafe to offer. */
   rule?: Rule;
+  /** The agent asking, when it is not the session itself. */
+  agent?: string;
   createdAt: number;
 }
 
@@ -126,6 +131,52 @@ export function bashPrefix(command: string): string | undefined {
   if (tokens.some((t) => /^[A-Z_][A-Z0-9_]*=/.test(t))) return undefined;
   const takeTwo = tokens.length > 1 && !tokens[1].startsWith("-") && /^[\w:.@/-]+$/.test(tokens[1]);
   return (takeTwo ? tokens.slice(0, 2) : tokens.slice(0, 1)).join(" ");
+}
+
+/** Commands that only read (with the options checked in `readOnlyBash`). Interpreters and anything that can run another command are left out. */
+const READ_ONLY_CMDS = new Set([
+  "ls", "cat", "head", "tail", "wc", "pwd", "echo", "printf", "which", "type", "file", "stat", "du", "df", "tree",
+  "grep", "egrep", "fgrep", "rg", "sort", "uniq", "cut", "tr", "diff", "cmp", "basename", "dirname", "realpath",
+  "date", "whoami", "nl", "jq", "column", "true", "find", "git",
+]);
+const READ_ONLY_GIT = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "describe", "shortlog", "grep", "branch", "remote", "tag"]);
+export const READ_ONLY_BASH = "read-only command";
+
+/**
+ * True when every part of a shell command only reads files inside `root`, so Ask mode can run it without a prompt
+ * (like Claude Code's read-only allowlist). Conservative: anything it can't tell is safe returns false and asks.
+ */
+export function readOnlyBash(command: string, cwd: string, root: string): boolean {
+  // Harmless redirects; any other redirect, substitution or heredoc could write or run something.
+  const c = command.replace(/\s[12]?>\s*\/dev\/null/g, " ").replace(/\s2>&1/g, " ");
+  if (!c.trim() || /[`<>]|\$\(|\n/.test(c)) return false;
+  let dir = cwd; // follows `cd`, so later relative paths resolve where the shell would
+  for (const part of c.split(/&&|\|\||;|\|/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    if (!words.length || /=/.test(words[0])) return false; // empty part or VAR=x prefix
+    const [cmd, ...args] = words;
+    const inside = (a: string) => {
+      const p = a.replace(/^["']|["']$/g, "");
+      if (p === "/dev/null" || !/^(\/|~|\.\.)|\/\.\.(\/|$)/.test(p)) return true;
+      return isInside(root, realResolve(dir, p.replace(/^~(?=\/|$)/, os.homedir())));
+    };
+    if (cmd === "cd") {
+      if (args.length !== 1 || !inside(args[0])) return false;
+      dir = realResolve(dir, args[0].replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, os.homedir()));
+      continue;
+    }
+    if (!READ_ONLY_CMDS.has(cmd) || !args.every(inside)) return false;
+    if (cmd === "find" && args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(a))) return false;
+    if (cmd === "rg" && args.some((a) => /^--(pre|search-zip)/.test(a))) return false;
+    if (cmd === "sort" && args.some((a) => /^(-o|--output)/.test(a))) return false;
+    if (cmd === "git") {
+      const sub = args[0];
+      if (!sub || !READ_ONLY_GIT.has(sub) || args.some((a) => /^--(output|ext-diff|exec)/.test(a))) return false;
+      // branch / remote / tag change things when given names; only their listing forms are read-only.
+      if (["branch", "remote", "tag"].includes(sub) && args.slice(1).some((a) => !/^(-a|-r|-v|-vv|-l|--list|--all|--show-current|--verbose|--remotes)$/.test(a))) return false;
+    }
+  }
+  return true;
 }
 
 export function bashWarning(command: string): string | undefined {
@@ -255,9 +306,9 @@ export class Guard {
    * "ask" forces a prompt, and "allow" never lifts the safety floor (outside the
    * project, sensitive files, dangerous commands).
    */
-  evaluate(toolName: string, input: Record<string, unknown>): Verdict {
-    if (this.mode === "bypass") return { action: "allow", reason: "bypass mode" };
-    const base = this.evaluateBase(toolName, input);
+  evaluate(toolName: string, input: Record<string, unknown>, mode: Mode = this.mode): Verdict {
+    if (mode === "bypass") return { action: "allow", reason: "bypass mode" };
+    const base = this.evaluateBase(toolName, input, mode);
     const override = this.policy?.tools[toolName];
     if (!override || base.action === "deny") return override === "deny" ? { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` } : base;
     if (override === "deny") return { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` };
@@ -268,13 +319,15 @@ export class Guard {
     return base;
   }
 
-  private evaluateBase(toolName: string, input: Record<string, unknown>): Verdict {
+  private evaluateBase(toolName: string, input: Record<string, unknown>, mode: Mode): Verdict {
     const paths = toolPaths(input).map((p) => realResolve(this.cwd, p));
     const outside = paths.filter((p) => !isInside(this.root, p));
     const sensitive = paths.filter((p) => {
       const slashed = p.replaceAll("\\", "/");
       return SENSITIVE.some((rx) => rx.test(slashed));
     });
+
+    if (DELEGATION_TOOLS.has(toolName)) return { action: "allow", reason: "delegation; the agent's own tool calls are checked" };
 
     if (READ_ONLY_TOOLS.has(toolName)) {
       if (!outside.length) return { action: "allow", reason: "read-only inside the project" };
@@ -289,20 +342,22 @@ export class Guard {
     }
 
     if (EDIT_TOOLS.has(toolName)) {
-      if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
+      if (mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
       if (outside.length) {
         return { action: "ask", reason: `Writes outside the project: ${outside[0]}`, warning: "outside the project" };
       }
       if (sensitive.length) {
         return { action: "ask", reason: `Writes a sensitive file: ${path.relative(this.root, sensitive[0])}`, warning: "sensitive file" };
       }
-      if (this.mode === "acceptEdits" || this.hasRule("tool:edits")) return { action: "allow", reason: "edits accepted" };
+      if (mode === "acceptEdits" || this.hasRule("tool:edits")) return { action: "allow", reason: "edits accepted" };
       return { action: "ask", reason: "Edits a file", rule: { key: "tool:edits", label: "all file edits" } };
     }
 
     if (toolName === "bash") {
-      if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
       const command = String(input?.command ?? "");
+      // Read-only commands run without asking, in plan mode too: they change nothing.
+      if (readOnlyBash(command, this.cwd, this.root)) return { action: "allow", reason: READ_ONLY_BASH };
+      if (mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
       const warning = bashWarning(command);
       const prefix = bashPrefix(command);
       if (!warning && prefix && this.hasRule(`bash:${prefix}`)) return { action: "allow", reason: `\`${prefix}\` allowed` };
@@ -315,7 +370,7 @@ export class Guard {
     }
 
     // Extension, MCP and other tools: unknown side effects.
-    if (this.mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
+    if (mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
     const key = `tool:${toolName}`;
     if (this.hasRule(key)) return { action: "allow", reason: `${toolName} allowed` };
     return { action: "ask", reason: `Uses the ${toolName} tool`, rule: { key, label: `the ${toolName} tool` } };
@@ -327,13 +382,23 @@ export class Guard {
     toolName: string,
     input: Record<string, unknown>,
     signal?: AbortSignal,
+    /** An agent's own permission mode, and its name for the prompt. */
+    as: { mode?: Mode; dontAsk?: boolean; agent?: string } = {},
   ): Promise<{ block: true; reason: string } | undefined> {
+    const mode = as.mode ?? this.mode;
     let v: Verdict;
     try {
-      v = this.core ? await this.core.evaluate(toolName, input, this.mode) : this.evaluate(toolName, input);
+      v = this.core ? await this.core.evaluate(toolName, input, mode) : this.evaluate(toolName, input, mode);
     } catch {
-      v = this.evaluate(toolName, input); // core unavailable: same policy in-process
+      v = this.evaluate(toolName, input, mode); // core unavailable: same policy in-process
     }
+    // The Rust core predates the read-only allowlist; apply it here so both paths agree.
+    if (this.core && toolName === "bash" && v.action !== "allow") {
+      const local = this.evaluate(toolName, input, mode);
+      if (local.action === "allow" && local.reason === READ_ONLY_BASH) v = local;
+    }
+    // A core built before DELEGATION_TOOLS asks for them; the local policy (with the user's overrides) decides instead.
+    if (this.core && DELEGATION_TOOLS.has(toolName) && v.action === "ask") v = this.evaluate(toolName, input, mode);
     const outside = toolPaths(input).map((p) => realResolve(this.cwd, p)).filter((p) => !isInside(this.root, p));
     if (v.action === "allow") {
       // Read-only access allowed by a folder rule still needs a grant for the sandboxed ops.
@@ -341,6 +406,8 @@ export class Guard {
       return undefined;
     }
     if (v.action === "deny") return { block: true, reason: v.reason };
+    // permissionMode dontAsk: anything that would ask is refused.
+    if (as.dontAsk) return { block: true, reason: `${v.reason}: this agent runs with permissionMode dontAsk, so calls that need approval are refused.` };
 
     const req: ApprovalRequest = {
       id: randomUUID(),
@@ -350,22 +417,10 @@ export class Guard {
       reason: v.reason,
       warning: v.warning,
       rule: v.rule,
+      agent: as.agent,
       createdAt: Date.now(),
     };
-    const decision = await new Promise<Decision>((resolve) => {
-      const done = (d: Decision) => {
-        if (!this.pending.has(req.id)) return;
-        this.pending.delete(req.id);
-        signal?.removeEventListener("abort", onAbort);
-        this.onResolved(req.id, d);
-        resolve(d);
-      };
-      const onAbort = () => done({ allow: false, feedback: "interrupted" });
-      this.pending.set(req.id, { req, resolve: done });
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.onRequest(req);
-      if (signal?.aborted) onAbort();
-    });
+    const decision = await this.request(req, signal);
 
     if (decision.allow) for (const p of outside) this.grants.add(p);
     if (decision.allow && decision.remember && req.rule) {
@@ -388,6 +443,24 @@ export class Guard {
         ? `The user declined this ${toolName} call and said: ${why}`
         : `The user declined this ${toolName} call. Stop and wait for instructions instead of retrying.`,
     };
+  }
+
+  /** Show an approval request and wait for the user's decision (also used for start_session offers, in every mode). */
+  request(req: ApprovalRequest, signal?: AbortSignal): Promise<Decision> {
+    return new Promise<Decision>((resolve) => {
+      const done = (d: Decision) => {
+        if (!this.pending.has(req.id)) return;
+        this.pending.delete(req.id);
+        signal?.removeEventListener("abort", onAbort);
+        this.onResolved(req.id, d);
+        resolve(d);
+      };
+      const onAbort = () => done({ allow: false, feedback: "interrupted" });
+      this.pending.set(req.id, { req, resolve: done });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.onRequest(req);
+      if (signal?.aborted) onAbort();
+    });
   }
 
   resolve(id: string, decision: Decision): boolean {

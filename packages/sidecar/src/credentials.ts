@@ -156,3 +156,57 @@ export class EncryptedCredentialStore implements CredentialStore {
     }, options);
   }
 }
+
+/**
+ * pi's own auth.json store (file locking, revision reloads, same format as the pi CLI).
+ * shortcut: AuthStorage is not in pi-coding-agent's exports map, so it is loaded by file next to the
+ * package entry; switch to a normal import once pi exports it.
+ */
+export async function piAuthStorage(authPath: string): Promise<CredentialStore> {
+  const url = new URL("./core/auth-storage.js", import.meta.resolve("@earendil-works/pi-coding-agent"));
+  const { AuthStorage } = await import(url.href);
+  return AuthStorage.create(authPath);
+}
+
+/**
+ * One source of truth per provider: anything in pi's auth.json is read and written there (OAuth
+ * refresh tokens are single-use, so a second copy goes stale the moment either side refreshes);
+ * only Tandem-only providers live in the encrypted store.
+ */
+export class CompositeCredentialStore implements CredentialStore {
+  readonly pi: CredentialStore;
+  readonly local: CredentialStore;
+  constructor(pi: CredentialStore, local: CredentialStore) {
+    this.pi = pi;
+    this.local = local;
+  }
+
+  private async inPi(providerId: string, options?: AuthOperationOptions) {
+    return (await this.pi.list(options)).some((c) => c.providerId === providerId);
+  }
+
+  async read(providerId: string, options?: AuthOperationOptions) {
+    return (await this.inPi(providerId, options)) ? this.pi.read(providerId, options) : this.local.read(providerId, options);
+  }
+
+  async list(options?: AuthOperationOptions) {
+    const pi = await this.pi.list(options);
+    const ids = new Set(pi.map((c) => c.providerId));
+    return [...pi, ...(await this.local.list(options)).filter((c) => !ids.has(c.providerId))];
+  }
+
+  async modify(providerId: string, fn: (current: Credential | undefined) => Promise<Credential | undefined>, options?: AuthOperationOptions) {
+    return (await this.inPi(providerId, options)) ? this.pi.modify(providerId, fn, options) : this.local.modify(providerId, fn, options);
+  }
+
+  async delete(providerId: string, options?: AuthOperationOptions) {
+    if (await this.inPi(providerId, options)) await this.pi.delete(providerId, options);
+    await this.local.delete(providerId, options);
+  }
+
+  /** Drop encrypted copies of providers pi owns (left by the old copy-in; their refresh tokens are dead). */
+  async dropShadowed() {
+    const ids = new Set((await this.pi.list()).map((c) => c.providerId));
+    for (const c of await this.local.list()) if (ids.has(c.providerId)) await this.local.delete(c.providerId);
+  }
+}

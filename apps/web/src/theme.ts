@@ -42,23 +42,3 @@ export function useTheme() {
     },
   );
 }
-
-/** Inject (or clear) a plugin theme's CSS. Plugin CSS only gets a <style>; it can't run script. */
-export function applyPluginTheme(id: string | null, css?: string) {
-  let el = document.getElementById("plugin-theme") as HTMLStyleElement | null;
-  if (!id || !css) {
-    el?.remove();
-    storage.set("pluginTheme", null);
-    return;
-  }
-  if (!el) {
-    el = document.createElement("style");
-    el.id = "plugin-theme";
-    document.head.appendChild(el);
-  }
-  el.textContent = css;
-  storage.set("pluginTheme", { id, css });
-}
-
-const savedPlugin = storage.get<{ id: string; css: string } | null>("pluginTheme", null);
-if (savedPlugin?.css) applyPluginTheme(savedPlugin.id, savedPlugin.css);

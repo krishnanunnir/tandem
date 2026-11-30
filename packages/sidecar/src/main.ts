@@ -104,9 +104,10 @@ async function main() {
   };
 
   if (o.stdio) {
-    // Protocol on stdout only: route stray logs to stderr.
-    console.log = console.error;
-    const rpc = serveStdio(app);
+    // Protocol on stdout only: everything else (console.log, pi extensions writing terminal titles) goes to stderr.
+    const protocol = process.stdout.write.bind(process.stdout);
+    process.stdout.write = process.stderr.write.bind(process.stderr) as typeof process.stdout.write;
+    const rpc = serveStdio(app, process.stdin, { write: protocol });
     rpc.closed.then(() => shutdown());
     process.on("SIGTERM", () => shutdown());
     return;

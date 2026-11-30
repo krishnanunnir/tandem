@@ -88,6 +88,9 @@ impl Verdict {
 pub const PLAN_REFUSAL: &str = "Plan mode is active: the workspace is read-only. Investigate with read-only tools, then present a concise, numbered implementation plan and wait for the user to approve it before changing anything.";
 
 pub const READ_ONLY_TOOLS: [&str; 4] = ["read", "grep", "find", "ls"];
+/// Like Claude Code: delegating never asks, since each agent's own tool calls are checked.
+/// start_session decides in the sidecar: an offer always asks the user, user_asked starts at once.
+pub const DELEGATION_TOOLS: [&str; 6] = ["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"];
 pub const EDIT_TOOLS: [&str; 2] = ["edit", "write"];
 pub const PATH_KEYS: [&str; 6] = ["path", "file", "file_path", "dir", "directory", "cwd"];
 
@@ -215,6 +218,10 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
         })
         .collect();
     let has_rule = ctx.has_rule;
+
+    if DELEGATION_TOOLS.contains(&tool) {
+        return (Verdict::new(Action::Allow, "delegation; the agent's own tool calls are checked"), false);
+    }
 
     if READ_ONLY_TOOLS.contains(&tool) {
         if outside.is_empty() {

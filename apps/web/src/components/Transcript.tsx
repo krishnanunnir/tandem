@@ -4,10 +4,12 @@ import { markdown } from "../markdown";
 import { app } from "../store";
 import type { Item, ProjectView } from "../store";
 import type { ApprovalReq } from "../types";
-import { act, approve, sendText, setMode, ui } from "../actions";
-import { copyText, cx } from "../util";
+import { act, approve, openSettings, sendText, setMode, ui } from "../actions";
+import { copyText, cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
-import { ToolRow } from "./Tools";
+import { CommandGroup, ToolRow, toolRuns } from "./Tools";
+import { activitySummary, blocks } from "../steps";
+import type { Step } from "../steps";
 import { ApprovalCard } from "./Approval";
 import { Hero } from "./Hero";
 
@@ -84,18 +86,41 @@ const ToolsRow = memo(function ToolsRow({ it }: { it: Extract<Item, { kind: "too
   const done = it.tools.every((t) => t.state === "ok" || t.state === "fail" || t.state === "denied");
   return (
     <div className={cx("tools turn", done && "done-row")}>
-      {it.tools.map((t) => (
-        <ToolRow key={t.id} t={t} />
-      ))}
+      {toolRuns(it.tools).map((run) =>
+        // A command waiting for approval stays on its own row so it is never hidden.
+        run[0].name === "bash" && !run.some((t) => t.state === "waiting") ? <CommandGroup key={run[0].id} tools={run} /> : run.map((t) => <ToolRow key={t.id} t={t} />),
+      )}
     </div>
   );
 });
 
+/** A dead OAuth refresh token ("OAuth refresh failed for anthropic", invalid_grant): returns the provider id ("" if unknown). */
+function expiredSignIn(text: string): string | null {
+  const m = /OAuth refresh failed for ([\w.-]+)/.exec(text);
+  return m ? m[1] : /invalid_grant/.test(text) ? "" : null;
+}
+
 const NoticeRow = memo(function NoticeRow({ it }: { it: Extract<Item, { kind: "notice" }> }) {
+  const provider = it.level === "err" ? expiredSignIn(it.text) : null;
+  const [details, setDetails] = useState(false);
+  const name = provider ? provider.charAt(0).toUpperCase() + provider.slice(1).replace(/-/g, " ") + " " : "";
   return (
     <div className={cx("notice turn", it.level === "err" ? "err" : "info")}>
       <Icon name={it.level === "err" ? "alert" : "pause"} />
-      <span>{it.text}</span>
+      <span className="notice-text">
+        {provider === null ? it.text : `Your ${name}sign-in expired.`}
+        {provider !== null && details && <span className="notice-details">{it.text}</span>}
+      </span>
+      {provider !== null && (
+        <>
+          <button className="btn-sm" onClick={() => openSettings("models", provider || undefined)}>
+            Sign in again
+          </button>
+          <button className="btn-sm" aria-expanded={details} onClick={() => setDetails((d) => !d)}>
+            Details
+          </button>
+        </>
+      )}
       {it.retry && (
         <button
           className="btn-sm"
@@ -132,7 +157,7 @@ const NoteRow = memo(function NoteRow({ it }: { it: Extract<Item, { kind: "note"
   return (
     <div className="compact-note turn">
       <span>{it.label}</span>
-      <button onClick={() => ui({ t: "text", title: it.title, text: it.summary })}>summary</button>
+      <button onClick={() => ui({ t: "text", title: it.title, text: it.summary })}>{it.action ?? "summary"}</button>
     </div>
   );
 });
@@ -155,6 +180,40 @@ const MetaRow = memo(function MetaRow({ it }: { it: Extract<Item, { kind: "meta"
           <span>{b}</span>
         </span>
       ))}
+    </div>
+  );
+});
+
+/** A run of thinking and tool steps as one line ("Ran 6 commands, read 2 files"), like Claude. */
+const Activity = memo(function Activity({ steps }: { steps: Step[] }) {
+  const [open, setOpen] = useState(false);
+  const tools = steps.flatMap((s) => (s.kind === "tools" ? s.tools : []));
+  const live = steps.some((s) => (s.kind === "thinking" ? !s.done : s.tools.some((t) => t.state === "running" || t.state === "waiting")));
+  if (steps.length === 1 || !tools.length) return <>{steps.map((s) => <Row key={s.id} it={s} planMode={false} />)}</>;
+  const { text, failed, ms } = activitySummary(tools);
+  const last = steps[steps.length - 1];
+  return (
+    <div className={cx("activity turn", open && "open", !live && "done-row")}>
+      <button className="act-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className={cx("act-dot", live ? "running" : failed ? "fail" : "ok")} />
+        <span className="act-txt">{text}</span>
+        {failed > 0 && <span className="badge err">{failed} failed</span>}
+        {!live && ms > 0 && <span className="act-ms">{fmtDuration(ms)}</span>}
+        <Icon name="chev" className="chev" />
+      </button>
+      {open ? (
+        <div className="act-body">
+          {steps.map((s) => (
+            <Row key={s.id} it={s} planMode={false} />
+          ))}
+        </div>
+      ) : (
+        live && (
+          <div className="act-body">
+            <Row it={last} planMode={false} />
+          </div>
+        )
+      )}
     </div>
   );
 });
@@ -306,6 +365,7 @@ export function Transcript({ view }: { view: ProjectView }) {
     return ids;
   }, [view.items, planMode, view.busy]);
 
+  const itemBlocks = useMemo(() => blocks(view.items), [view.items]);
   const approvals: ApprovalReq[] = view.approvals;
   const top = approvals[approvals.length - 1];
 
@@ -314,9 +374,7 @@ export function Transcript({ view }: { view: ProjectView }) {
       <div className="scroller" ref={scroller} onScroll={onScroll} onClick={onClick}>
         <div className="col" ref={col}>
           {empty && <Hero state={view.state} />}
-          {view.items.map((it) => (
-            <Row key={it.id} it={it} planMode={finalTexts.has(it.id)} />
-          ))}
+          {itemBlocks.map((b) => (Array.isArray(b) ? <Activity key={"a" + b[0].id} steps={b} /> : <Row key={b.id} it={b} planMode={finalTexts.has(b.id)} />))}
           {view.planBar && !view.busy && <PlanBar />}
           {approvals.map((a) => (
             <ApprovalCard key={a.id} req={a} top={a === top} onDecide={(action, fb) => approve(a.id, action, fb)} />

@@ -7,7 +7,7 @@ import type { Section, SessionInfo } from "../types";
 import { cx } from "../util";
 import { Popover } from "./common";
 
-const SESSION_MIME = "application/x-tandem-session";
+export const SESSION_MIME = "application/x-tandem-session";
 const SECTION_MIME = "application/x-tandem-section";
 
 /** Ask for a name and create a section in the active project; resolves to the new list. */
@@ -29,12 +29,13 @@ export const sessionDrag = (path: string) => ({
 type Drop = "into" | "before" | "after" | null;
 
 /**
- * A drop target: one user section (header + its sessions), or the date groups
- * when `section` is null. Sessions dropped here move into it (or out of any
- * section); section headers dropped on another section reorder.
+ * A drop target: one user section (header + its sessions), the Pinned group
+ * (`pinned`), or the date groups when `section` is null. Sessions dropped here
+ * move into it (and out of Pinned); section headers dropped on another section reorder.
  */
-export function Zone({ section, sections, onMoved, onSections, className, children }: {
+export function Zone({ section, pinned, sections, onMoved, onSections, className, children }: {
   section: Section | null;
+  pinned?: boolean;
   sections: Section[];
   onMoved: (l: SessionInfo[]) => void;
   onSections: (l: Section[]) => void;
@@ -67,7 +68,7 @@ export function Zone({ section, sections, onMoved, onSections, className, childr
         e.preventDefault();
         const path = e.dataTransfer.getData(SESSION_MIME);
         if (path) {
-          const l = await act<SessionInfo[]>("session.flags", { path, section: section?.id ?? null });
+          const l = await act<SessionInfo[]>("session.flags", pinned ? { path, pinned: true } : { path, section: section?.id ?? null, pinned: false });
           if (l) onMoved(l);
           return;
         }
@@ -108,6 +109,10 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
   return (
     <div
       className="sb-row sb-sec-row"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(e.currentTarget.querySelector<HTMLElement>(".row-more"));
+      }}
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData(SECTION_MIME, sec.id);

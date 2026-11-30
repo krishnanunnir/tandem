@@ -1,2 +1,0 @@
-{ "id": "filesystem-mcp", "name": "Filesystem MCP server", "version": "1.0.0", "description": "Adds the reference MCP filesystem server, scoped to the current project (needs npx and network to install).", "author": "Tandem",
-  "contributes": { "mcpServers": { "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."], "description": "Read and search files in the project" } } } }

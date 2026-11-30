@@ -43,12 +43,10 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
     <td><b>Shell mode.</b> Type <code>!cmd</code> to run a command yourself. The Terminal tab keeps every command and its output.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/plugins-dark.png" alt="Plugin marketplace in Settings"></td>
-    <td><img src="docs/screenshots/palette-dark.png" alt="Command palette filtered to 'mode'"></td>
+    <td colspan="2"><img src="docs/screenshots/palette-dark.png" alt="Command palette filtered to 'mode'"></td>
   </tr>
   <tr>
-    <td><b>Plugins and MCP.</b> Install from the marketplace, a folder, a <code>.piplug</code> file or a git URL.</td>
-    <td><b>Keyboard first.</b> ⌘K opens a palette with every command, setting and session.</td>
+    <td colspan="2" align="center"><b>Keyboard first.</b> ⌘K opens a palette with every command, setting and session.</td>
   </tr>
   <tr>
     <td colspan="2"><img src="docs/screenshots/settings-light.png" alt="Settings: models and API keys for every pi provider"></td>
@@ -64,15 +62,13 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 |---|---|
 | **Sessions** | Persistent per project. Pin, archive, rename and search them. Rewind or branch from any message. Queue follow-ups while the agent works (Enter), or steer the current turn (⌘Enter). |
 | **Projects** | Several projects open at once, each with its own agent, busy indicator and approval badge. Git worktrees open as separate projects. |
-| **Modes** | **Ask** before edits, **Accept edits**, **Plan** (read-only until you approve the plan), **Goal** (works in rounds until every acceptance criterion is met), **Bypass** (only when chosen explicitly). |
-| **Delegation** | The agent can hand focused tasks to subagents (up to 4 in parallel). The orchestrator runs worker sessions you define. Both show live in the Agents tab. |
-| **Work Panel** | **Changes** (status, diffs, stage, unstage, revert, commit), **Files**, **Terminal**, **Plan**, **Agents**, and panels added by plugins. |
+| **Modes** | **Ask** before edits, **Accept edits**, **Plan** (read-only until you approve the plan), **Bypass** (only when chosen explicitly). |
+| **Delegation** | The same delegation tools as Claude Code: `Agent` (Explore, Plan, general-purpose or your `.claude/agents`, in the foreground or background, optionally in a git worktree, nesting up to 3 levels), `SendMessage`, `TaskStop`, and full started sessions (`start_session`, with offer / user_asked / own_initiative cards). The orchestrator runs worker sessions you define. All show live in the Agents tab. |
+| **Work Panel** | **Changes** (status, diffs, stage, unstage, revert, commit), **Files**, **Terminal**, **Plan**, **Agents**. |
 | **Shell mode** | `!cmd` runs a command in the project and shares the output with the model; `!!cmd` keeps the output out of the model's context. |
 | **Permissions** | Allow / Ask / Deny per tool, plus "don't ask again" rules per session or project. Paths outside the project, `.git`, `.env*`, keys and credentials, and risky commands are always protected outside Bypass. |
 | **Models** | Every pi provider, OAuth sign-in, custom endpoints (Ollama, LM Studio, gateways) with model discovery, per-model settings, thinking levels, and a different model per session. |
-| **Extensions** | MCP servers (shared `mcp.json` with pi). Plugins can add commands, skills, prompts, pi extensions, themes, panels and MCP servers; plugins that run code stay off until you enable them. |
-| **Import** | Continue sessions from Claude Code, Codex and OpenCode. |
-| **Remote** | Optional LAN web UI. Pair a phone or tablet with a QR code or a 6-digit code; no router ports, no tunnel. An optional MCP server lets other agents drive Tandem. |
+| **Extensions** | MCP servers (shared `mcp.json` with pi), plus your pi extensions, skills and prompts from `~/.pi/agent`. |
 | **Updates** | Automatic updates from GitHub Releases, with Stable and Beta channels. |
 
 ## Install
@@ -128,10 +124,10 @@ On Windows and Linux, use Ctrl instead of ⌘.
 ┌───────┴────────────────────┐     ┌──────────────────┴─────────────────────────┐
 │ React renderer (apps/web)  │     │ Node pi sidecar (packages/sidecar)          │
 │ chat, approvals, Work      │     │ pi SDK: AgentSession, models, sessions,     │
-│ Panel, settings, palette   │     │ MCP, skills · projects · goal · subagents · │
-└────────────────────────────┘     │ plugins · importers · LAN + MCP servers     │
-        ▲ HTTP + SSE (browser /    └──────────────────┬─────────────────────────┘
-        │ LAN web UI, paired)                         │ NDJSON over stdio
+│ Panel, settings, palette   │     │ MCP, skills · projects · subagents ·        │
+└────────────────────────────┘     │ workspace · providers                       │
+        ▲ HTTP + SSE (browser,     └──────────────────┬─────────────────────────┘
+        │ loopback only)                              │ NDJSON over stdio
         └──────────────── same API ───────────────────┤
                                    ┌──────────────────┴─────────────────────────┐
                                    │ Rust host core (crates/host-core)           │
@@ -156,8 +152,8 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | Sandbox | Project-root enforcement (symlink- and short-name-safe), process groups with timeouts, secret-scrubbed environment |
 | Credentials | Encrypted with a key held by the OS keychain (Electron `safeStorage`) |
 | Audit | Every decision, write and command logged to `~/.harness/audit/` |
-| Remote | Loopback by default; LAN pairing uses single-use, rate-limited codes and revocable hashed device tokens |
-| Projects | Project-level `.pi` resources and plugins that run code load only after you trust them |
+| Web UI | Loopback only, with a per-launch token |
+| Projects | Project-level `.pi` resources load only after you trust them |
 
 ## Performance
 
@@ -191,7 +187,7 @@ builds and publishes signed installers as a draft release.
 |---|---|
 | `apps/desktop` | Electron main process, preload, sidecar client, updater, packaging |
 | `apps/web` | React 19 + Vite renderer |
-| `packages/sidecar` | pi runtime host, permission guard, API, transports, features (goal, subagents, workspace, providers, MCP, plugins, LAN), importers, bundled plugins |
+| `packages/sidecar` | pi runtime host, permission guard, API, transports, features (subagents, workspace, providers, MCP) |
 | `crates/host-core` | Rust host core |
 | `docs/protocol.md` | Frontend ↔ sidecar API |
 

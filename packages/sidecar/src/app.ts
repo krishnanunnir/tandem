@@ -7,15 +7,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, initTheme } from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Policy } from "./guard.ts";
 import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
-import type { HostFeatures } from "./host.ts";
+import type { HostFeatures, HostOptions } from "./host.ts";
 import type { WireEvent } from "./host.ts";
 import { installFeatures } from "./features/index.ts";
-import { autostartMcpControl, mcpControlFor } from "./features/mcp-control.ts";
-import { credentialKeyFromEnv, EncryptedCredentialStore } from "./credentials.ts";
+import { CompositeCredentialStore, credentialKeyFromEnv, EncryptedCredentialStore, piAuthStorage } from "./credentials.ts";
 import { realpath } from "./fsutil.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
@@ -62,12 +61,13 @@ export class App {
 
   static async create(opts: AppOptions = {}) {
     const app = new App(opts);
+    // pi extensions written for the TUI read its theme; without this they throw and take the sidecar down.
+    initTheme();
     installFeatures(app);
     // Start from the cached catalog; the network refresh (~1.4s) runs after startup instead of delaying it.
     app.modelRuntime = await createModelRuntime(app.agentDir, false, await app.secureCredentials());
     if (!opts.offline) void app.modelRuntime.refresh({ allowNetwork: true }).then(() => app.refreshStates(), () => {});
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
-    await autostartMcpControl(app);
     return app;
   }
 
@@ -75,23 +75,15 @@ export class App {
   credentialStorage: "keychain" | "auth.json" = "auth.json";
 
   /**
-   * In the desktop app Electron passes a key protected by the OS keychain; credentials are then
-   * stored AES-256-GCM encrypted. pi's existing auth.json entries are copied in on first use.
+   * In the desktop app Electron passes a key protected by the OS keychain. Providers in pi's auth.json
+   * stay there (shared with the pi CLI); only Tandem-only credentials are stored AES-256-GCM encrypted.
    */
   private async secureCredentials() {
     const key = credentialKeyFromEnv();
     if (!key) return undefined;
-    const store = new EncryptedCredentialStore(path.join(path.dirname(this.store.file), "credentials.enc"), key);
-    try {
-      if (!(await store.list()).length) {
-        const legacy = JSON.parse(fs.readFileSync(path.join(this.agentDir, "auth.json"), "utf8"));
-        for (const [provider, cred] of Object.entries<any>(legacy ?? {})) {
-          if (cred && typeof cred === "object" && typeof cred.type === "string") await store.modify(provider, async () => cred);
-        }
-      }
-    } catch {
-      /* no pi credentials to import */
-    }
+    const local = new EncryptedCredentialStore(path.join(path.dirname(this.store.file), "credentials.enc"), key);
+    const store = new CompositeCredentialStore(await piAuthStorage(path.join(this.agentDir, "auth.json")), local);
+    await store.dropShadowed().catch((err) => console.error("credentials: cleanup failed:", err?.message ?? err));
     this.credentialStorage = "keychain";
     return store;
   }
@@ -159,31 +151,40 @@ export class App {
 
   /** The Host for a project, started on first use. Defaults to the most recent project. */
   host(id?: string): Promise<Host> {
+    // Live child sessions are hosts without a project record.
+    const live = id ? this.hosts.get(id) : undefined;
+    if (live) return live;
     const rec = id ? this.store.data.projects.find((p) => p.id === id) : this.projects()[0];
     if (!rec) return Promise.reject(new Error(id ? `unknown project ${id}` : "no project open"));
-    let h = this.hosts.get(rec.id);
-    if (!h) {
-      const trusted = (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec!.id);
-      h = Host.create({
-        cwd: rec.path,
-        id: rec.id,
-        agentDir: this.agentDir,
-        offline: this.opts.offline,
-        trustProject: trusted,
-        ephemeral: this.opts.ephemeral,
-        modelRuntime: this.modelRuntime,
-        setupModels: () => this.defaultModel,
-        store: this.store,
-        policy: this.policy,
-        features: this.features,
-      } as any).then((host) => {
-        host.subscribe((ev) => this.emit({ ...ev, p: rec!.id }));
-        return host;
-      });
-      h.catch(() => this.hosts.delete(rec!.id));
-      this.hosts.set(rec.id, h);
-    }
+    return this.hosts.get(rec.id) ?? this.startHost(rec.id, rec.path, { trustProject: (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec.id) });
+  }
+
+  /** Start a Host (a project, or a child session) whose events are forwarded tagged with its id. */
+  startHost(id: string, cwd: string, extra: Partial<HostOptions> = {}): Promise<Host> {
+    const h = Host.create({
+      cwd,
+      id,
+      agentDir: this.agentDir,
+      offline: this.opts.offline,
+      ephemeral: this.opts.ephemeral,
+      modelRuntime: this.modelRuntime,
+      setupModels: () => this.defaultModel,
+      store: this.store,
+      policy: this.policy,
+      features: this.features,
+      ...extra,
+    } as any).then((host) => {
+      host.subscribe((ev) => this.emit({ ...ev, p: id }));
+      return host;
+    });
+    h.catch(() => this.hosts.delete(id));
+    this.hosts.set(id, h);
     return h;
+  }
+
+  /** Forget a host started with startHost (the caller disposes it). */
+  dropHost(id: string) {
+    this.hosts.delete(id);
   }
 
   openHosts(): Promise<Host[]> {
@@ -255,7 +256,6 @@ export class App {
         /* ignore */
       }
     }
-    await mcpControlFor(this).stop().catch(() => {});
     this.store.flush();
     for (const h of await this.openHosts().catch(() => [])) await h.dispose().catch(() => {});
   }

@@ -8,8 +8,10 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Type } from "typebox";
 import {
   createAgentSessionFromServices,
+  createBashToolDefinition,
   createAgentSessionRuntime,
   createAgentSessionServices,
   getAgentDir,
@@ -25,6 +27,22 @@ import { samePath } from "./api.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
+/**
+ * bash with an optional `description`: a few words the UI shows as the command's title ("Run the test suite"), as
+ * Claude Code does. pi's bash reads only `command` and `timeout`, so the extra argument is ignored when it runs.
+ */
+function describedBash(def: any) {
+  return {
+    ...def,
+    parameters: Type.Object({
+      ...def.parameters.properties,
+      description: Type.Optional(
+        Type.String({ description: "What this command does, in 5-10 words of active voice, e.g. \"List files in the src folder\" or \"Run the unit tests\". Shown to the user as the command's title." }),
+      ),
+    }),
+  };
+}
+
 export const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 /** Project-supplied pi resources that require a trust decision before loading. */
@@ -57,13 +75,19 @@ export interface HostOptions {
   setupModels?: (rt: ModelRuntime) => Promise<{ provider: string; id: string } | void> | { provider: string; id: string } | void;
   /** Keep sessions in memory only (tests). */
   ephemeral?: boolean;
+  /** Session file of the parent session; the new session links to it (child sessions). */
+  parentSession?: string;
+  /** Open this existing session file instead of starting a new session (resuming a child session). */
+  sessionFile?: string;
+  /** Start from this session manager (a fork) instead of opening or creating one. */
+  sessionManager?: any;
   /** Share one model/credential runtime across projects. */
   modelRuntime?: ModelRuntime;
   /** Stable id used to tag events when several projects are open. */
   id?: string;
   /** App store for session flags (pinned / archived). */
   store?: Store;
-  /** Feature modules (MCP, plugins, subagents, goal mode, sandboxed tools…). */
+  /** Feature modules (MCP, subagents, sandboxed tools…). */
   features?: HostFeatures;
   /** Global per-tool permission overrides. */
   policy?: Policy;
@@ -173,6 +197,8 @@ export class Host {
   private branch = "";
   private trustNeeded = false;
   private trusted: boolean;
+  /** Readable while the session is still being created (state() is not). */
+  get projectTrusted() { return this.trusted; }
   lastError: string | null = null;
   /** True from the moment a prompt is accepted until pi settles (covers pi's async start). */
   private running = false;
@@ -244,19 +270,25 @@ export class Host {
       } as any);
       let model: any;
       if (preferred) model = modelRuntime.getModel(preferred.provider, preferred.id);
-      const tools = host.sandboxedTools() ?? features?.toolOverrides?.(host);
+      // A custom tool replaces the built-in of the same name, so bash gets its description argument either way.
+      const base: any[] | undefined = host.sandboxedTools() ?? features?.toolOverrides?.(host);
+      const tools = base?.map((t) => (t.name === "bash" ? describedBash(t) : t));
       const created = await createAgentSessionFromServices({
         services,
         sessionManager,
         sessionStartEvent,
         ...(tools ? { noTools: "builtin" as const } : {}),
-        customTools: [...(tools ?? []), ...(features?.customTools?.(host) ?? [])],
+        customTools: [...(tools ?? [describedBash(createBashToolDefinition(cwd))]), ...(features?.customTools?.(host) ?? [])],
         ...(model ? { model } : {}),
       });
       return { ...created, services, diagnostics: services.diagnostics };
     };
 
-    const sessionManager = this.opts.ephemeral ? SessionManager.inMemory(this.cwd) : SessionManager.create(this.cwd);
+    const sessionManager = this.opts.sessionManager ?? (this.opts.ephemeral
+      ? SessionManager.inMemory(this.cwd)
+      : this.opts.sessionFile
+        ? SessionManager.open(this.opts.sessionFile)
+        : SessionManager.create(this.cwd, undefined, this.opts.parentSession ? { parentSession: this.opts.parentSession } : undefined));
     this.runtime = await createAgentSessionRuntime(factory as any, { cwd: this.cwd, agentDir, sessionManager });
     this.runtime.setBeforeSessionInvalidate(() => this.guard.cancelAll());
     await this.bind();
@@ -283,10 +315,10 @@ export class Host {
   }
 
   /** pi's built-in tools with every file and shell operation routed through the Rust core. */
-  sandboxedTools(): any[] | undefined {
+  sandboxedTools(cwd = this.cwd): any[] | undefined {
     if (!this.core) return undefined;
     const options = createSandboxedToolOptions(this.core, { allowOutside: (p) => this.guard.allowsOutside(p) });
-    return createSandboxedToolDefinitions(this.cwd, options);
+    return createSandboxedToolDefinitions(cwd, options);
   }
 
   /** (Re)subscribe to the active session after creation or replacement. */
@@ -600,6 +632,24 @@ export class Host {
     return this.sections();
   }
 
+  /**
+   * Settings → Archived → "Archive sessions idle for N days": archive sessions untouched that long. Pinned sessions and
+   * the open one are kept (a live child session is written to as it runs); an unarchived session counts idle time from then.
+   */
+  private autoArchive(list: any[], store: Store) {
+    const days = Number(store.setting("autoArchiveDays", 0));
+    if (!(days > 0)) return;
+    const cutoff = Date.now() - days * 86_400_000;
+    const open = this.session?.sessionFile;
+    let changed = false;
+    for (const s of list) {
+      const f = store.sessionFlags(s.path);
+      if (f.archived || f.pinned || samePath(s.path, open ?? "")) continue;
+      if (Math.max(+new Date(s.modified), f.unarchived ?? 0) < cutoff) (store.setSessionFlags(s.path, { archived: true }), (changed = true));
+    }
+    if (changed) this.emit({ t: "sessions_changed" });
+  }
+
   /** Sessions for this project, newest first. `query` searches titles and full message text. */
   private sessionCache = new Map<string, { key: string; info: any }>();
 
@@ -649,6 +699,7 @@ export class Host {
   async listSessions(query = "") {
     const list = await this.cachedSessionInfos();
     const store = this.opts.store;
+    if (store) this.autoArchive(list, store);
     const q = query.trim().toLowerCase();
     return list
       .filter((s: any) => !q || `${s.name ?? ""} ${s.firstMessage ?? ""} ${s.allMessagesText ?? ""}`.toLowerCase().includes(q))
@@ -669,6 +720,8 @@ export class Host {
           modified: +new Date(s.modified),
           messages: s.messageCount,
           parent: s.parentSessionPath,
+          // Subagent runs (features/subagents.ts) are named "↳ title"; other linked sessions are child sessions.
+          kind: s.parentSessionPath ? (/^↳/.test(s.name ?? "") ? "agent" : "session") : undefined,
           snippet,
         };
       })

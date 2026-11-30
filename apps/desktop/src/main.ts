@@ -18,6 +18,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  nativeImage,
   Notification,
   powerSaveBlocker,
   protocol,
@@ -210,6 +211,11 @@ function createWindow() {
 function mainWindow(): BrowserWindow | undefined {
   return BrowserWindow.getFocusedWindow() ?? [...windows][0];
 }
+
+const live = new Set<Notification>();
+const appIcon = nativeImage.createFromPath(path.join(app.getAppPath(), "build", "icon.png"));
+// A packaged macOS app already shows its bundle icon; an explicit icon there would be drawn a second time.
+const notifyIcon = isMac && app.isPackaged ? undefined : appIcon;
 
 function focusMain() {
   const win = mainWindow() ?? createWindow();
@@ -430,10 +436,26 @@ function registerIpc() {
 
   ipcMain.handle("harness:notify", (e, title: unknown, body: unknown) => {
     if (!trusted(e) || typeof title !== "string" || !Notification.isSupported()) return false;
-    const n = new Notification({ title: title.slice(0, 200), body: typeof body === "string" ? body.slice(0, 1000) : "", silent: false });
-    n.on("click", focusMain);
-    n.show();
-    return true;
+    const n = new Notification({ title: title.slice(0, 200), body: typeof body === "string" ? body.slice(0, 1000) : "", silent: false, icon: notifyIcon });
+    const win = BrowserWindow.fromWebContents(e.sender);
+    // Held until clicked or closed: a garbage-collected Notification loses its click handler on macOS.
+    live.add(n);
+    return new Promise<boolean>((resolve) => {
+      n.on("click", () => {
+        live.delete(n);
+        if (win && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        } else focusMain();
+        resolve(true);
+      });
+      n.on("close", () => {
+        live.delete(n);
+        resolve(false);
+      });
+      n.show();
+    });
   });
 
   ipcMain.handle("harness:installUpdate", (e) => {
@@ -537,6 +559,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     hardenContents();
+    if (isMac && !app.isPackaged && !appIcon.isEmpty()) app.dock?.setIcon(appIcon); // dev runs show Electron's icon otherwise
     registerProtocol();
     registerIpc();
     buildMenu();

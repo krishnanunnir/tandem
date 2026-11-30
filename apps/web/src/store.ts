@@ -7,7 +7,7 @@
  */
 
 import { useSyncExternalStore } from "react";
-import type { AgentRecord, ApprovalReq, GoalState, Project, Snapshot, State, WireEvent, WireMessage } from "./types";
+import type { AgentRecord, ApprovalReq, ChildInfo, Project, Snapshot, State, WireEvent, WireMessage } from "./types";
 import { call, desktop, tryCall } from "./transport";
 import { storage } from "./util";
 
@@ -34,7 +34,7 @@ export type Item =
   | { kind: "tools"; id: string; tools: ToolView[] }
   | { kind: "notice"; id: string; level: "err" | "info"; text: string; retry?: string }
   | { kind: "bash"; id: string; command: string; output: string; exitCode?: number | null; running?: boolean; excluded?: boolean; cancelled?: boolean; ms?: number }
-  | { kind: "note"; id: string; label: string; title: string; summary: string }
+  | { kind: "note"; id: string; label: string; title: string; summary: string; action?: string }
   | { kind: "custom"; id: string; text: string }
   | { kind: "meta"; id: string; bits: string[]; copy: string };
 
@@ -48,7 +48,6 @@ export interface ProjectView {
   compacting: boolean;
   turnStart: number | null;
   queue: { steering: string[]; followUp: string[] };
-  goal: GoalState | null;
   agents: AgentRecord[];
   planBar: boolean;
   sessionsVersion: number;
@@ -69,6 +68,8 @@ function nextFrame(fn: () => void) {
 
 export class ProjectStore {
   readonly id: string;
+  /** Events may have been missed (the connection dropped while this store was in the background): reload when opened. */
+  stale = false;
   private view: ProjectView;
   private published: ProjectView;
   private items: Item[] = [];
@@ -98,7 +99,6 @@ export class ProjectStore {
       compacting: false,
       turnStart: null,
       queue: { steering: [], followUp: [] },
-      goal: null,
       agents: [],
       planBar: false,
       sessionsVersion: 0,
@@ -194,6 +194,15 @@ export class ProjectStore {
 
   private addUser(text: string, imageCount = 0, urls?: string[]) {
     this.openGroup = null;
+    // Notes from child sessions and background agents (features/children.ts), one or several batched, read as notes, not as something the user typed.
+    if (/^\s*<(child-session|task-notification)>?/.test(text)) {
+      const rx = /<child-session id="[^"]*" title="([^"]*)">\n?([\s\S]*?)\n?<\/child-session>|<task-notification>[\s\S]*?<summary>([\s\S]*?)<\/summary>(?:\s*<result>([\s\S]*?)<\/result>)?[\s\S]*?<\/task-notification>/g;
+      for (const m of text.matchAll(rx)) {
+        if (m[1] !== undefined) this.push({ kind: "note", id: nid("c"), label: `Report from child session “${m[1]}”`, title: m[1], summary: m[2], action: "read" });
+        else this.push({ kind: "note", id: nid("c"), label: m[3], title: m[3], summary: m[4] ?? "", action: "read" });
+      }
+      return;
+    }
     this.lastUserText = text;
     let images = urls ?? [];
     if (!urls && this.pendingImages.length && text.startsWith(this.pendingImages[0].text)) images = this.pendingImages.shift()!.urls;
@@ -307,7 +316,6 @@ export class ProjectStore {
       compacting: !!st?.compacting,
       turnStart: busy ? this.view.turnStart ?? Date.now() : null,
       queue: st?.queue ?? { steering: [], followUp: [] },
-      goal: st?.goal ?? null,
       planBar: false,
       epoch: this.view.epoch + 1,
       sessionsVersion: this.view.sessionsVersion + 1,
@@ -315,6 +323,7 @@ export class ProjectStore {
   }
 
   async load() {
+    this.stale = false;
     const snap = await call<Snapshot>("snapshot", { projectId: this.id });
     this.loadSnapshot(snap);
     this.flush();
@@ -453,14 +462,15 @@ export class ProjectStore {
         this.turnTokens = 0;
         const plan = this.view.state?.mode === "plan" && !e.aborted && !e.error;
         this.set({ busy: false, turnStart: null, planBar: plan, sessionsVersion: this.view.sessionsVersion + 1 });
-        if (typeof document !== "undefined" && document.hidden && !e.aborted) desktop?.notify?.("Tandem", e.error ? `Turn failed: ${e.error}` : `${this.view.state?.project ?? "Agent"} finished`);
+        if (!e.aborted) {
+          const name = this.view.state?.project ?? "Agent";
+          const last = this.view.items.findLast((i) => i.kind === "text");
+          notifyAway(this.id, e.error ? `${name}: turn failed` : `${name} finished`, e.error ?? (last?.kind === "text" ? last.text : ""), true);
+        }
         break;
       }
       case "sessions_changed":
         this.set({ sessionsVersion: this.view.sessionsVersion + 1 });
-        break;
-      case "goal":
-        this.set({ goal: e.goal ?? null });
         break;
       case "subagent":
       case "worker": {
@@ -476,6 +486,7 @@ export class ProjectStore {
           text: e.text ?? prev?.text,
           summary: e.summary ?? prev?.summary,
           tools: typeof e.tools === "number" ? e.tools : Array.isArray(e.tools) ? e.tools.length : prev?.tools,
+          color: e.color ?? prev?.color,
           updated: Date.now(),
         };
         this.set({ agents: prev ? this.view.agents.map((a) => (a.key === key ? rec : a)) : [...this.view.agents, rec] });
@@ -506,7 +517,6 @@ export class ProjectStore {
   applyState(st: State) {
     const patch: Partial<ProjectView> = { state: st, busy: !!st.busy, compacting: !!st.compacting };
     if (st.queue) patch.queue = st.queue;
-    if (st.goal !== undefined) patch.goal = st.goal ?? null;
     if (st.busy && !this.view.turnStart) patch.turnStart = Date.now();
     if (!st.busy && this.view.busy) patch.turnStart = null;
     if (this.view.state?.sessionFile && this.view.state.sessionFile !== st.sessionFile) patch.sessionsVersion = this.view.sessionsVersion + 1;
@@ -569,6 +579,8 @@ export interface AppView {
   activeId: string | null;
   /** projectId → {busy, approvals} for sidebar dots and badges. */
   status: Record<string, { busy: boolean; approvals: number }>;
+  /** Live child sessions; each has its own ProjectStore under its id. */
+  children: ChildInfo[];
   toasts: Toast[];
   ready: boolean;
 }
@@ -576,7 +588,7 @@ export interface AppView {
 type Listener = (e: WireEvent) => void;
 
 class AppStore {
-  private view: AppView = { projects: [], activeId: null, status: {}, toasts: [], ready: false };
+  private view: AppView = { projects: [], activeId: null, status: {}, children: [], toasts: [], ready: false };
   private listeners = new Set<() => void>();
   private eventListeners = new Map<string, Set<Listener>>();
   readonly stores = new Map<string, ProjectStore>();
@@ -613,8 +625,8 @@ class AppStore {
     const prev = this.view.status[id];
     const next = { busy: v.busy, approvals: v.approvals.length };
     if (prev && prev.busy === next.busy && prev.approvals === next.approvals) return;
-    if (next.approvals > (prev?.approvals ?? 0) && typeof document !== "undefined" && document.hidden) {
-      desktop?.notify?.("Tandem needs your approval", `${v.state?.project ?? "A project"}: ${v.approvals[v.approvals.length - 1]?.toolName ?? "tool"} is waiting`);
+    if (next.approvals > (prev?.approvals ?? 0)) {
+      notifyAway(id, `${v.state?.project ?? "A project"} needs your approval`, `${v.approvals[v.approvals.length - 1]?.toolName ?? "A tool"} is waiting`);
     }
     this.set({ status: { ...this.view.status, [id]: next } });
     const total = Object.values(this.view.status).reduce((n, s) => n + s.approvals, 0);
@@ -627,7 +639,8 @@ class AppStore {
 
   setProjects(projects: Project[]) {
     const patch: Partial<AppView> = { projects };
-    if (!this.view.activeId || !projects.some((p) => p.id === this.view.activeId)) {
+    const id = this.view.activeId;
+    if (!id || !(projects.some((p) => p.id === id) || this.child(id))) {
       const saved = storage.get<string | null>("activeProject", null);
       const pick = projects.find((p) => p.id === saved) ?? [...projects].sort((a, b) => b.lastOpened - a.lastOpened)[0];
       patch.activeId = pick?.id ?? null;
@@ -638,12 +651,37 @@ class AppStore {
     if (changed && patch.activeId) this.activate(patch.activeId, true);
   }
 
+  child(id: string | null | undefined): ChildInfo | undefined {
+    return id ? this.view.children.find((c) => c.id === id) : undefined;
+  }
+
+  /** The project a view belongs to: itself, or a child session's parent. */
+  projectOf(id: string | null | undefined): string | null {
+    return this.child(id)?.parentId ?? id ?? null;
+  }
+
+  setChildren(children: ChildInfo[]) {
+    const active = this.child(this.view.activeId);
+    this.set({ children });
+    // The open child was stopped: go back to the session that started it.
+    if (active && !this.child(active.id)) this.activate(active.parentId);
+  }
+
+  async refreshChildren() {
+    const list = await tryCall<ChildInfo[] | null>("children.list", {}, null);
+    if (list) this.setChildren(list);
+  }
+
   async activate(id: string, force = false) {
     if (!force && id === this.view.activeId) return;
     storage.set("activeProject", id);
     this.set({ activeId: id });
+    // A loaded store is kept current by its events, so switching back to it shows it as is. Reloading would
+    // rebuild every row (new ids), which remounts the transcript and makes it flash.
+    const s = this.project(id);
+    if (!force && s.getSnapshot().loaded && !s.stale) return;
     try {
-      await this.project(id).load();
+      await s.load();
     } catch (err: any) {
       toast(err?.message ?? String(err));
     }
@@ -660,8 +698,12 @@ class AppStore {
   };
 
   private handle(e: WireEvent) {
-    if (e.t === "hello" || e.t === "projects") {
+    if (e.t === "children") {
+      if (Array.isArray(e.children)) this.setChildren(e.children as ChildInfo[]);
+    } else if (e.t === "hello" || e.t === "projects") {
+      if (e.t === "hello") this.refreshChildren().catch(() => {});
       if (Array.isArray(e.projects)) this.setProjects(e.projects);
+      if (e.t === "hello") for (const s of this.stores.values()) s.stale = true;
       if (e.t === "hello" && this.view.activeId) {
         // (Re)connected: resync the active project; other events may have been missed.
         this.project(this.view.activeId).load().catch(() => {});
@@ -696,6 +738,17 @@ class AppStore {
 }
 
 export const app = new AppStore();
+
+/** System notification (only while the window is unfocused unless `always`); clicking it opens that project. */
+function notifyAway(projectId: string, title: string, body: string, always = false) {
+  if (typeof document === "undefined" || (!always && document.hasFocus())) return;
+  const text = body.replace(/[`*_#>]+/g, "").replace(/\s+/g, " ").trim();
+  Promise.resolve(desktop?.notify?.(title, text.length > 180 ? `${text.slice(0, 179)}…` : text))
+    .then((clicked) => {
+      if (clicked) app.activate(projectId);
+    })
+    .catch(() => {});
+}
 export const toast = (text: string) => app.toast(text);
 
 export function useApp(): AppView {

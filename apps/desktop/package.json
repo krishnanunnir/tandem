@@ -36,11 +36,11 @@
     "asar": true,
     "files": [
       "dist/**/*",
+      "build/icon.png",
       "package.json"
     ],
     "asarUnpack": [
       "dist/sidecar.mjs",
-      "dist/plugins/**",
       "node_modules/**"
     ],
     "extraResources": [

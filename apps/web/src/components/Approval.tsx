@@ -6,7 +6,6 @@ import type { ApprovalReq } from "../types";
 import { cx } from "../util";
 import { DiffView, TOOL_LABEL } from "./Tools";
 import { composer } from "./composerApi";
-import { isPairedDevice } from "../transport";
 import { layers } from "./common";
 
 type Action = "once" | "session" | "project" | "deny";
@@ -16,16 +15,18 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
   const a = req.input || {};
   const label = TOOL_LABEL[req.toolName] || req.toolName;
   const diff = useMemo(() => diffFor(req.toolName, a), [req.toolName, a]);
+  // start_session offers are the desktop app's card: start it in a new session, or have the agent do it here.
+  const offer = req.toolName === "start_session";
   const opts = useMemo(() => {
+    if (offer) return [["once", "New session"], ["deny", "Do it here"]] as [Action, string][];
     const o: [Action, string][] = [["once", "Yes"]];
-    // "Don't ask again" rules are saved on the desktop only.
-    if (req.rule && !isPairedDevice()) {
+    if (req.rule) {
       o.push(["session", req.rule.key === "tool:edits" ? "Yes, and auto-accept edits for this session" : `Yes, and don't ask again for ${req.rule.label} this session`]);
       if (req.rule.key !== "tool:edits") o.push(["project", `Yes, and always allow ${req.rule.label} in this project`]);
     }
     o.push(["deny", "No, and tell Tandem what to do differently"]);
     return o;
-  }, [req.rule]);
+  }, [req.rule, offer]);
 
   const decide = useRef(onDecide);
   decide.current = (action, fb) => {
@@ -78,7 +79,7 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
           <Icon name={ic} />
         </span>
         <div>
-          <div className="t">{label}</div>
+          <div className="t">{req.agent ? `Agent "${req.agent}": ${label}` : label}</div>
           <div className="s">{req.reason}</div>
         </div>
       </div>
@@ -93,6 +94,11 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
           <div className="lbl">$ bash</div>
           <pre dangerouslySetInnerHTML={{ __html: highlight(String(a.command || ""), "bash") }} />
         </div>
+      ) : offer ? (
+        <div className="perm-preview">
+          <div className="lbl">{String(a.title || "New session")}</div>
+          <pre>{String(a.prompt || "")}</pre>
+        </div>
       ) : diff ? (
         <div className="perm-preview">
           <div className="lbl">{a.path || ""}</div>
@@ -103,7 +109,7 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
           <pre>{JSON.stringify(a, null, 2)}</pre>
         </div>
       )}
-      <div className="perm-q">Do you want to proceed?</div>
+      <div className="perm-q">{offer ? "Start this in a new session?" : "Do you want to proceed?"}</div>
       <div className="perm-opts">
         {opts.map(([k, txt], i) => (
           <button key={k} className={cx("perm-opt", i === 0 && "yes", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => decide.current(k)}>

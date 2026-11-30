@@ -5,10 +5,8 @@ import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import { toggleTheme } from "../theme";
 import { cx, storage } from "../util";
-import { tryCall } from "../transport";
-import type { PluginInfo } from "../types";
 import { composer } from "./composerApi";
-import { ContextPopover, ContextRing, ModePopover, ModelPopover } from "./Pickers";
+import { ContextPopover, ContextRing, FolderButton, ModePopover, ModelPopover } from "./Pickers";
 
 export interface Command {
   cmd: string;
@@ -24,7 +22,6 @@ export const COMMANDS: Command[] = [
   { cmd: "/plan", desc: "Switch to read-only plan mode", run: () => setMode("plan") },
   { cmd: "/ask", desc: "Ask before edits and commands", run: () => setMode("ask") },
   { cmd: "/accept", desc: "Auto-accept edits inside the project", run: () => setMode("acceptEdits") },
-  { cmd: "/goal", desc: "Work toward a goal with acceptance criteria", run: () => ui({ t: "goal" }) },
   { cmd: "/orchestrate", desc: "Split a task across parallel workers", run: () => ui({ t: "orchestrate" }) },
   { cmd: "/model", desc: "Pick a model and thinking level", run: () => ui({ t: "model" }) },
   { cmd: "/rewind", desc: "Branch from an earlier message", run: () => ui({ t: "rewind" }) },
@@ -35,9 +32,6 @@ export const COMMANDS: Command[] = [
   { cmd: "/keys", desc: "Manage provider API keys", run: () => openSettings("models") },
   { cmd: "/permissions", desc: "Permission mode and saved rules", run: () => openSettings("permissions") },
   { cmd: "/mcp", desc: "Manage MCP servers", run: () => openSettings("mcp") },
-  { cmd: "/plugins", desc: "Manage plugins", run: () => openSettings("plugins") },
-  { cmd: "/import", desc: "Import sessions from other agents", run: () => openSettings("import") },
-  { cmd: "/remote", desc: "Use Tandem from another device on your network", run: () => openSettings("remote") },
   { cmd: "/theme", desc: "Switch light / dark", run: () => toggleTheme() },
   { cmd: "/help", desc: "Shortcuts and help", run: () => openSettings("shortcuts") },
 ];
@@ -84,11 +78,9 @@ async function readImage(file: File): Promise<Attached | null> {
   return { id: ++attachSeq, url: out, data: out.slice(out.indexOf(",") + 1), mimeType, name: file.name || "image" };
 }
 
-type Snippet = { label: string; insert?: string; description?: string; plugin: string };
 type Menu =
   | { kind: "cmd"; items: Command[]; sel: number }
   | { kind: "file"; items: string[]; sel: number; range: [number, number] }
-  | { kind: "snip"; items: Snippet[]; sel: number; range: [number, number]; trigger: string }
   | null;
 
 export function Composer({ view }: { view: ProjectView }) {
@@ -130,34 +122,6 @@ export function Composer({ view }: { view: ProjectView }) {
     [],
   );
 
-  // Plugin-contributed slash commands expand to prompts.
-  const pluginCmds = useRef<Command[]>([]);
-  // Plugin-contributed completions: trigger character -> items.
-  const pluginSnips = useRef<Map<string, Snippet[]>>(new Map());
-  useEffect(() => {
-    const load = () =>
-      tryCall<PluginInfo[]>("plugins.list", {}, []).then((list) => {
-        pluginCmds.current = (Array.isArray(list) ? list : [])
-          .filter((p) => p.enabled)
-          .flatMap((p) =>
-            (p.contributes?.commands ?? []).map((c: any) => ({
-              cmd: "/" + c.name.replace(/^\//, ""),
-              desc: `${c.description ?? "Plugin command"} · ${p.name}`,
-              run: (arg: string) => sendText(c.prompt + (arg ? "\n\n" + arg : "")),
-            })),
-          );
-        const snips = new Map<string, Snippet[]>();
-        for (const p of (Array.isArray(list) ? list : []).filter((p) => p.enabled)) {
-          for (const comp of (p.contributes as any)?.completions ?? []) {
-            snips.set(comp.trigger, [...(snips.get(comp.trigger) ?? []), ...(comp.items ?? []).map((i: any) => ({ ...i, plugin: p.name }))]);
-          }
-        }
-        pluginSnips.current = snips;
-      });
-    load();
-    return app.on("plugins", load);
-  }, []);
-  const allCommands = () => [...COMMANDS, ...pluginCmds.current.filter((c) => !COMMANDS.some((b) => b.cmd === c.cmd))];
 
   useLayoutEffect(() => {
     const el = q.current;
@@ -170,15 +134,9 @@ export function Composer({ view }: { view: ProjectView }) {
     const before = v.slice(0, pos);
     const slash = /^\/(\S*)$/.exec(before);
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
-    const snip = /(^|\s)([#!%&~^$])([\w-]*)$/.exec(before);
-    const snipItems = snip ? pluginSnips.current.get(snip[2]) : undefined;
-    if (snip && snipItems?.length) {
-      const f = snip[3].toLowerCase();
-      const items = snipItems.filter((i) => i.label.toLowerCase().startsWith(f)).slice(0, 30);
-      setMenu(items.length ? { kind: "snip", items, sel: 0, range: [pos - snip[3].length - 1, pos], trigger: snip[2] } : null);
-    } else if (slash) {
+    if (slash) {
       const f = slash[1].toLowerCase();
-      const items = allCommands().filter((c) => c.cmd.slice(1).startsWith(f));
+      const items = COMMANDS.filter((c) => c.cmd.slice(1).startsWith(f));
       setMenu(items.length ? { kind: "cmd", items, sel: 0 } : null);
     } else if (at) {
       const seq = ++mentionSeq.current;
@@ -195,19 +153,6 @@ export function Composer({ view }: { view: ProjectView }) {
 
   const acceptMenu = (m: Menu = menu) => {
     if (!m) return;
-    if (m.kind === "snip") {
-      const it = m.items[m.sel];
-      if (!it) return;
-      const [a, b] = m.range;
-      const ins = (it.insert ?? m.trigger + it.label) + " ";
-      change(text.slice(0, a) + ins + text.slice(b));
-      setMenu(null);
-      requestAnimationFrame(() => {
-        const el = q.current;
-        if (el) el.selectionStart = el.selectionEnd = a + ins.length;
-      });
-      return;
-    }
     if (m.kind === "cmd") {
       const c = m.items[m.sel];
       if (!c) return;
@@ -246,7 +191,7 @@ export function Composer({ view }: { view: ProjectView }) {
     if (!t && !images.length) return;
     if (t.startsWith("/") && !images.length) {
       const [head, ...rest] = t.split(/\s+/);
-      const c = allCommands().find((c) => c.cmd === head);
+      const c = COMMANDS.find((c) => c.cmd === head);
       if (c) {
         change("");
         setMenu(null);
@@ -321,20 +266,8 @@ export function Composer({ view }: { view: ProjectView }) {
       >
         {menu && (
           <div className="menu" role="listbox">
-            <div className="menu-h">{menu.kind === "cmd" ? "Commands" : menu.kind === "snip" ? "Snippets" : "Files"}</div>
-            {menu.kind === "snip"
-              ? menu.items.map((it, k) => (
-                  <button
-                    key={it.label + k}
-                    className={cx("menu-i", k === menu.sel && "sel")}
-                    onMouseEnter={() => setMenu({ ...menu, sel: k })}
-                    onMouseDown={(e) => (e.preventDefault(), acceptMenu({ ...menu, sel: k }))}
-                  >
-                    <span className="cmd">{menu.trigger + it.label}</span>
-                    <span className="desc">{(it.description ?? it.insert ?? "") + " · " + it.plugin}</span>
-                  </button>
-                ))
-              : menu.kind === "cmd"
+            <div className="menu-h">{menu.kind === "cmd" ? "Commands" : "Files"}</div>
+            {menu.kind === "cmd"
               ? menu.items.map((c, k) => (
                   <button
                     key={c.cmd}
@@ -438,6 +371,8 @@ export function Composer({ view }: { view: ProjectView }) {
         </div>
         {drag && <div className="drop-hint"><Icon name="image" /> Drop images to attach</div>}
       </div>
+      <div className="c-under">
+      <FolderButton />
       <div className="dock-hint">
         {text.trimStart().startsWith("!") ? (
           <>
@@ -452,6 +387,7 @@ export function Composer({ view }: { view: ProjectView }) {
             <span className="kbd">/</span> commands · <span className="kbd">@</span> files · <span className="kbd">!</span> shell · <span className="kbd">⇧⏎</span> new line · <span className="kbd">⇧⇥</span> mode · <span className="kbd">⌘K</span> palette
           </>
         )}
+      </div>
       </div>
       {pop?.kind === "mode" && <ModePopover anchor={pop.el} mode={mode} onClose={() => setPop(null)} />}
       {pop?.kind === "model" && st && <ModelPopover anchor={pop.el} state={st} onClose={() => setPop(null)} />}

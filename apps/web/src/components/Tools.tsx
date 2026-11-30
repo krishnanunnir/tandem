@@ -3,26 +3,38 @@ import { Icon } from "../icons";
 import { diffFor } from "../diff";
 import type { DiffLine } from "../diff";
 import type { ToolView } from "../store";
+import { app, useApp } from "../store";
+import { openSession } from "../actions";
+import { bashExit } from "../steps";
+export { activitySummary, bashExit } from "../steps";
 import { cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
 
-export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", subagent: "Agent" };
+export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session",
+  // Names in transcripts from before the Claude Code tool names.
+  subagent: "Agent", session_start: "New session", session_send: "Message session", session_status: "Session status", session_stop: "Stop session" };
+const childTitle = (id: unknown) => app.v.children.find((c) => c.id === id)?.title ?? String(id ?? "");
 const DENIED = /declined|denied|plan mode/i;
 
 export function toolSummary(name: string, a: any = {}) {
-  if (name === "bash") return a.command || "";
+  // The model's short description of the command (as in Claude Code), else the command itself.
+  if (name === "bash") return a.description || a.command || "";
   if (name === "grep") return `"${a.pattern || ""}"` + (a.path && a.path !== "." ? ` in ${a.path}` : "") + (a.glob ? ` (${a.glob})` : "");
   if (name === "find") return (a.pattern || "") + (a.path && a.path !== "." ? ` in ${a.path}` : "");
   if (name === "read") return (a.path || "") + (a.offset || a.limit ? ` · lines ${a.offset || 1}–${a.limit ? (a.offset || 1) + a.limit - 1 : "end"}` : "");
   if (name === "ls") return a.path || ".";
-  if (name === "subagent") return a.title || a.task || (Array.isArray(a.tasks) ? `${a.tasks.length} parallel tasks` : "");
+  if (name === "start_session" || name === "session_start") return a.title || "";
+  if (name === "SendMessage") return `${childTitle(a.to)}: ${a.summary || a.message || ""}`;
+  if (name === "TaskStop") return String(a.task_id || "");
+  if (name === "list_sessions") return a.session_id ? childTitle(a.session_id) : "all";
+  if (name === "stop_session") return childTitle(a.session_id);
+  if (name === "session_send") return `${childTitle(a.id)}: ${a.text || ""}`;
+  if (name === "session_status") return a.id ? childTitle(a.id) : "all";
+  if (name === "session_stop") return childTitle(a.id);
+  if (name === "Agent" || name === "subagent") return [a.subagent_type && a.subagent_type !== "general-purpose" ? a.subagent_type : "", a.description || a.title || a.task || (Array.isArray(a.tasks) ? `${a.tasks.length} parallel tasks` : "")].filter(Boolean).join(": ");
   if (a.path) return a.path;
   const s = JSON.stringify(a);
   return s === "{}" ? "" : s.length > 160 ? s.slice(0, 160) + "…" : s;
-}
-export function bashExit(text?: string | null) {
-  const m = /Command exited with code (-?\d+)\s*$/.exec(text || "");
-  return m ? +m[1] : null;
 }
 export function bashOutput(text?: string | null) {
   return String(text || "").replace(/\n*Command exited with code -?\d+\s*$/, "");
@@ -105,7 +117,9 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
   const summary = toolSummary(t.name, t.args);
   const out = t.name === "bash" ? bashOutput(t.text ?? t.partial) : t.text ?? t.partial;
   const hasOut = !!out;
-  const hasBody = !!(diff || hasOut);
+  // With a description as the title, the command itself shows when the row is opened.
+  const cmd = t.name === "bash" && t.args?.description && t.args?.command ? String(t.args.command) : "";
+  const hasBody = !!(diff || hasOut || cmd);
   const meta: React.ReactNode[] = [];
   if (t.state === "waiting") meta.push(<span key="w" className="badge wait">Awaiting approval</span>);
   else if (t.state === "running") meta.push(<span key="r">Running…</span>);
@@ -125,7 +139,7 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
       <span className="dot" />
       <button className="tool-head" disabled={!hasBody} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="tool-name">{label}</span>
-        <span className="tool-arg" title={summary}>
+        <span className={cx("tool-arg", cmd && "prose")} title={cmd || summary}>
           {summary}
         </span>
         <span className="tool-meta">
@@ -133,9 +147,18 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
           {hasBody && <Icon name="chev" className="chev" />}
         </span>
       </button>
-      {!open && <Peek t={t} />}
+      {(t.name === "start_session" || t.name === "session_start") && t.details?.id && !t.isError ? <ChildLink id={t.details.id} file={t.details.sessionFile} /> : !open && <Peek t={t} />}
       <div className="tool-body">
         <div>
+          {open && cmd && (
+            <div className="tool-out">
+              <div className="lbl">
+                <span>command</span>
+                <CopyButton text={cmd} />
+              </div>
+              <pre className="tool-cmd">$ {cmd}</pre>
+            </div>
+          )}
           {open && diff && (
             <div className="tool-out">
               <DiffView lines={diff.lines} numbers={diff.lines.some((l) => l.n != null)} />
@@ -155,3 +178,71 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
     </div>
   );
 });
+
+/** Split a turn's tools into runs, so consecutive shell commands can collapse into one line. */
+export function toolRuns(tools: ToolView[]): ToolView[][] {
+  const runs: ToolView[][] = [];
+  for (const t of tools) {
+    const last = runs[runs.length - 1];
+    if (last && t.name === "bash" && last[0].name === "bash") last.push(t);
+    else runs.push([t]);
+  }
+  return runs;
+}
+
+/** "Ran N commands": consecutive bash calls as one row that expands to each command. */
+export const CommandGroup = memo(function CommandGroup({ tools }: { tools: ToolView[] }) {
+  const [open, setOpen] = useState(false);
+  const running = tools.some((t) => t.state === "running");
+  const failed = tools.filter((t) => t.state === "fail" || t.state === "denied" || (bashExit(t.text) ?? 0) !== 0).length;
+  const ms = tools.reduce((n, t) => n + (t.ms || 0), 0);
+  const n = tools.length;
+  const last = toolSummary("bash", tools[n - 1].args);
+  return (
+    <div className={cx("tool cmd-group", running ? "running" : failed ? "fail" : "ok", open && "open")}>
+      <span className="dot" />
+      <button className="tool-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="tool-name">
+          {running ? "Running" : "Ran"} {n} command{n > 1 ? "s" : ""}
+        </span>
+        <span className="tool-arg" title={last}>
+          {!open && last}
+        </span>
+        <span className="tool-meta">
+          {failed > 0 && <span className="badge err">{failed} failed</span>}
+          {!running && ms > 0 && <span>{fmtDuration(ms)}</span>}
+          <Icon name="chev" className="chev" />
+        </span>
+      </button>
+      {open && (
+        <div className="cmd-group-body">
+          {tools.map((t) => (
+            <ToolRow key={t.id} t={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/** Under a "New session" row: the child session's live status and a way to open it. Subagents have no such link; they live in this transcript. */
+function ChildLink({ id, file }: { id: string; file?: string }) {
+  const { children, status } = useApp();
+  const c = children.find((x) => x.id === id);
+  const st = status[id];
+  const label = !c ? "Stopped" : st?.approvals ? "Needs approval" : st?.busy ? "Working" : "Idle";
+  const target = c?.sessionFile ?? file;
+  return (
+    <div className="tool-peek child-link">
+      <span className="elbow">⎿</span>
+      <span className={cx("child-state", !c ? "off" : st?.approvals ? "wait" : st?.busy && "busy")}>{label}</span>
+      <span className="faint">Child session · in the sidebar</span>
+      {(c || target) && (
+        <button className="link" onClick={() => (c ? app.activate(c.id) : openSession(target!))}>
+          Open
+        </button>
+      )}
+    </div>
+  );
+}
+

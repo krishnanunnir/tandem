@@ -43,6 +43,16 @@ export function fmtAgo(ts: number) {
   return Math.floor(s / 86400) + "d ago";
 }
 
+/** Compact age for list rows: "now", "5m", "3h", "4d", then a short date. */
+export function shortAgo(ts: number, now = Date.now()) {
+  const s = Math.max(0, (now - ts) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
 export function dayBucket(ts: number) {
   const d = new Date(ts);
   const now = new Date();

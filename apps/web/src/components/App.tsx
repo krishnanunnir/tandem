@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { newSession, onUi, stop, ui } from "../actions";
-import Widgets from "./Widgets";
 import UpdateBanner from "./UpdateBanner";
+import { OrchestrateModal } from "./Orchestrate";
 import { app, useApp, useProject } from "../store";
 import { connect, onConn } from "../transport";
 import type { ConnState } from "../transport";
@@ -11,7 +11,6 @@ import { Sidebar, openFolder } from "./Sidebar";
 import { Transcript } from "./Transcript";
 import { Composer } from "./Composer";
 import { Suggestions } from "./Hero";
-import { GoalCard, GoalModal, OrchestrateModal } from "./Goal";
 import { TextModal, Toasts, layers } from "./common";
 import { composer } from "./composerApi";
 
@@ -25,7 +24,6 @@ const isMobile = () => !!mobileQuery?.matches;
 type ModalState =
   | { t: "settings"; tab?: string; focus?: string }
   | { t: "palette" }
-  | { t: "goal" }
   | { t: "orchestrate" }
   | { t: "text"; title: string; text: string }
   | null;
@@ -69,7 +67,7 @@ export function App() {
   useEffect(
     () =>
       onUi((c) => {
-        if (c.t === "settings" || c.t === "palette" || c.t === "goal" || c.t === "orchestrate" || c.t === "text") setModal(c);
+        if (c.t === "settings" || c.t === "palette" || c.t === "orchestrate" || c.t === "text") setModal(c);
         else if (c.t === "workpanel") setPanelState(true, c.tab);
         else if (c.t === "sidebar") toggleSidebar();
       }),
@@ -132,7 +130,6 @@ export function App() {
           )}
           <div className="dock">
             <div className="dock-inner">
-              {view.goal && <GoalCard goal={view.goal} />}
               <Composer view={view} />
               {empty && <Suggestions />}
             </div>
@@ -147,10 +144,8 @@ export function App() {
       <Suspense fallback={null}>
         {modal?.t === "settings" && <Settings tab={modal.tab} focus={modal.focus} view={view} onClose={close} />}
         {modal?.t === "palette" && <Palette onClose={close} />}
-        <Widgets />
         <UpdateBanner />
       </Suspense>
-      {modal?.t === "goal" && <GoalModal initial={view.goal} onClose={close} />}
       {modal?.t === "orchestrate" && <OrchestrateModal onClose={close} />}
       {modal?.t === "text" && <TextModal title={modal.title} text={modal.text} onClose={close} />}
       <Toasts />
