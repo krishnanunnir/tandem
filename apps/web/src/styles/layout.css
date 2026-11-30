@@ -144,6 +144,7 @@ button:disabled { cursor: default; }
 .sb-session .sb-time { margin-left: auto; padding-left: 8px; flex: none; font-size: 11.5px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 .sb-session .busy-dot { margin-left: auto; align-self: center; }
 .sb-row > .sb-session:not(button) { cursor: default; }
+.sb-rename { flex: 1; min-width: 0; font: inherit; font-size: 13.5px; margin: 2px 0; padding: 4px 7px; border: 0.5px solid var(--accent); border-radius: 7px; outline: none; background: var(--bg-raised); color: var(--fg); box-shadow: 0 0 0 3px var(--accent-ring); }
 /* Shortcut chips are for learning, not for every glance: show them on hover or keyboard focus. */
 .sb-item .kbd, .foot-btn .kbd { opacity: 0; transition: opacity .15s var(--ease); }
 :is(.sb-item, .foot-btn):is(:hover, :focus-visible) .kbd { opacity: 1; }

@@ -126,7 +126,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
   );
 }
 
-function TitleInput({ initial, onDone }: { initial: string; onDone: (v: string) => void }) {
+export function TitleInput({ initial, onDone, className = "title-input", placeholder = "Name this session" }: { initial: string; onDone: (v: string) => void; className?: string; placeholder?: string }) {
   const [v, setV] = useState(initial);
   const done = useRef(false);
   const finish = (save: boolean) => {
@@ -136,11 +136,11 @@ function TitleInput({ initial, onDone }: { initial: string; onDone: (v: string) 
   };
   return (
     <input
-      className="title-input"
+      className={className}
       maxLength={120}
       autoFocus
       value={v}
-      placeholder="Name this session"
+      placeholder={placeholder}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setV(e.target.value)}
       onKeyDown={(e) => {

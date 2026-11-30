@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { Icon } from "../icons";
 import { useApp } from "../store";
 import { copyText, cx } from "../util";
@@ -117,6 +118,40 @@ export function TextModal({ title, text, onClose }: { title: string; text: strin
       </div>
     </Modal>
   );
+}
+
+/** In-app replacement for window.prompt(), which Electron does not implement (it returns null). Resolves to null on cancel. */
+export function askText(title: string, initial = ""): Promise<string | null> {
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const done = (v: string | null) => {
+      root.unmount();
+      host.remove();
+      resolve(v);
+    };
+    function Ask() {
+      const [v, setV] = useState(initial);
+      return (
+        <Modal onClose={() => done(null)} label={title}>
+          <form onSubmit={(e) => (e.preventDefault(), done(v))}>
+            <h2>{title}</h2>
+            <input className="input" style={{ width: "100%", marginTop: 12 }} autoFocus value={v} maxLength={120} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setV(e.target.value)} />
+            <div className="close-row" style={{ gap: 8 }}>
+              <button type="button" className="btn" onClick={() => done(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary">
+                OK
+              </button>
+            </div>
+          </form>
+        </Modal>
+      );
+    }
+    root.render(<Ask />);
+  });
 }
 
 export function Toasts() {

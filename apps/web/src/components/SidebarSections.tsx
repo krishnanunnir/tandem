@@ -5,14 +5,15 @@ import { Icon } from "../icons";
 import { act } from "../actions";
 import type { Section, SessionInfo } from "../types";
 import { cx } from "../util";
-import { Popover } from "./common";
+import { askText, Popover } from "./common";
+import { TitleInput } from "./Topbar";
 
 export const SESSION_MIME = "application/x-tandem-session";
 const SECTION_MIME = "application/x-tandem-section";
 
 /** Ask for a name and create a section in the active project; resolves to the new list. */
 export async function newSection(): Promise<Section[] | null> {
-  const name = prompt("New section name");
+  const name = await askText("New section");
   if (!name?.trim()) return null;
   return act<Section[]>("sections.create", { name: name.trim() });
 }
@@ -94,6 +95,7 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
   onSections: (l: Section[]) => void;
 }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [editing, setEditing] = useState(false);
   const i = sections.findIndex((x) => x.id === sec.id);
   const run = async (method: string, params: object) => {
     setMenu(null);
@@ -113,17 +115,29 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
         e.preventDefault();
         setMenu(e.currentTarget.querySelector<HTMLElement>(".row-more"));
       }}
-      draggable
+      draggable={!editing}
       onDragStart={(e) => {
         e.dataTransfer.setData(SECTION_MIME, sec.id);
         e.dataTransfer.effectAllowed = "move";
       }}
     >
-      <button className="sb-sec-name" onClick={onToggle} aria-expanded={open} title={sec.name}>
-        <Icon name="chev" className={cx("chev", open && "open")} />
-        <span className="st">{sec.name}</span>
-        {count > 0 && <span className="n">{count}</span>}
-      </button>
+      {editing ? (
+        <TitleInput
+          className="sb-rename"
+          placeholder="Section name"
+          initial={sec.name}
+          onDone={(v) => {
+            setEditing(false);
+            if (v && v !== sec.name) run("sections.rename", { id: sec.id, name: v });
+          }}
+        />
+      ) : (
+        <button className="sb-sec-name" onClick={onToggle} onDoubleClick={() => setEditing(true)} aria-expanded={open} title={`${sec.name}\nDouble-click to rename`}>
+          <Icon name="chev" className={cx("chev", open && "open")} />
+          <span className="st">{sec.name}</span>
+          {count > 0 && <span className="n">{count}</span>}
+        </button>
+      )}
       <button className="row-more" aria-label={`Section actions for ${sec.name}`} onClick={(e) => setMenu(e.currentTarget)}>
         <Icon name="more" />
       </button>
@@ -132,9 +146,8 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
           <button
             className="pop-i"
             onClick={() => {
-              const name = prompt("Rename section", sec.name);
-              if (name?.trim()) run("sections.rename", { id: sec.id, name: name.trim() });
-              else setMenu(null);
+              setMenu(null);
+              setEditing(true);
             }}
           >
             <Icon name="edit" />

@@ -6,13 +6,14 @@ import type { ProjectView } from "../store";
 import type { Project, Section, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
 import { cx, dayBucket, shortAgo, storage } from "../util";
-import { Popover } from "./common";
+import { askText, Popover } from "./common";
+import { TitleInput } from "./Topbar";
 import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
 
 export async function openFolder() {
   let path: string | null = null;
   if (desktop?.pickFolder) path = await desktop.pickFolder().catch(() => null);
-  else path = prompt("Open a project folder (absolute path on the machine running Tandem):", "");
+  else path = await askText("Open a project folder (absolute path on the machine running Tandem)");
   if (!path?.trim()) return;
   try {
     const rec = await call<Project>("projects.open", { path: path.trim() });
@@ -109,14 +110,25 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
 // Props are primitives or stable references so React.memo skips every row whose content did not change.
 const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag }: { s: SessionInfo; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [editing, setEditing] = useState(false);
   const flag = async (f: { pinned?: boolean; archived?: boolean; section?: string | null }) => {
     setMenu(null);
     const list = await act<SessionInfo[]>("session.flags", { path: s.path, ...f });
     if (list) onChanged(list);
   };
   return (
-    <div className={cx("sb-row", active && "active")} style={depth ? { paddingLeft: depth * 14 } : undefined} onContextMenu={rowMenu(setMenu)} {...(drag ? sessionDrag(s.path) : {})}>
-      <button className={cx("sb-session", active && "active")} onClick={() => onOpen(s.path)} title={s.title}>
+    <div className={cx("sb-row", active && "active")} style={depth ? { paddingLeft: depth * 14 } : undefined} onContextMenu={rowMenu(setMenu)} {...(drag && !editing ? sessionDrag(s.path) : {})}>
+      {editing ? (
+        <TitleInput
+          className="sb-rename"
+          initial={s.name || s.title}
+          onDone={(v) => {
+            setEditing(false);
+            if (v && v !== (s.name || s.title)) renameSession(v, active ? undefined : s.path);
+          }}
+        />
+      ) : (
+      <button className={cx("sb-session", active && "active")} onClick={() => onOpen(s.path)} onDoubleClick={() => setEditing(true)} title={`${s.title}\nDouble-click to rename`}>
         {depth > 0 && <span className="child-ic">↳</span>}
         <span className="st">{depth > 0 ? s.title.replace(/^\s*↳\s*/, "") : s.title}</span>
         {approvals ? (
@@ -132,6 +144,7 @@ const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childI
         )}
         {s.snippet && <span className="snip">{s.snippet}</span>}
       </button>
+      )}
       <button className="row-more" aria-label="Session actions" onClick={(e) => setMenu(e.currentTarget)}>
         <Icon name="more" />
       </button>
@@ -139,11 +152,9 @@ const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childI
         <Popover anchor={menu} onClose={() => setMenu(null)} width={200} align="right" className="menu-pop">
           <button
             className="pop-i"
-            onClick={async () => {
+            onClick={() => {
               setMenu(null);
-              const name = prompt("Rename session", s.name || s.title);
-              if (!name?.trim()) return;
-              await renameSession(name.trim(), active ? undefined : s.path);
+              setEditing(true);
             }}
           >
             <Icon name="edit" />
