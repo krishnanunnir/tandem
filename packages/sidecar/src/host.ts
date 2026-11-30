@@ -5,6 +5,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -121,6 +122,15 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
+/** Unnamed sessions get a short model-written name once their context passes this many tokens. */
+export const AUTO_NAME_TOKENS = 70_000;
+
+/** A model reply as a sidebar title: first line, no "Title:", quotes, markdown or trailing period, at most 60 characters. */
+export function cleanTitle(raw: string): string {
+  const line = (raw.trim().split("\n")[0] ?? "").replace(/^\s*title:\s*/i, "").replace(/^["'`*#\s]+|["'`*.\s]+$/g, "");
+  return line.slice(0, 60).trim();
+}
+
 function slimDetails(details: any): any {
   if (!details || typeof details !== "object") return undefined;
   const out: Record<string, unknown> = {};
@@ -202,6 +212,8 @@ export class Host {
   lastError: string | null = null;
   /** True from the moment a prompt is accepted until pi settles (covers pi's async start). */
   private running = false;
+  /** One auto-name attempt per bound session, so a failing model never costs a call every turn. */
+  private autoNamed = false;
 
   constructor(opts: HostOptions) {
     this.opts = opts;
@@ -331,6 +343,7 @@ export class Host {
     const want = new Set([...s.getActiveToolNames(), ...DEFAULT_TOOLS, ...(this.opts.features?.resources?.(this).defaultTools ?? [])]);
     s.setActiveToolsByName([...want].filter((n) => all.has(n)));
     this.liveId = null;
+    this.autoNamed = false;
     this.running = s.isStreaming;
     this.unsubscribe = s.subscribe((ev: any) => this.onPiEvent(ev));
     this.emit({ t: "reset", snapshot: this.snapshot() });
@@ -423,6 +436,7 @@ export class Host {
         break;
       case "agent_settled":
         this.running = false;
+        void this.autoName();
         this.emit({ t: "idle", aborted: ev.aborted, error: this.lastError });
         this.emit({ t: "state", state: this.state() });
         break;
@@ -567,6 +581,38 @@ export class Host {
     const r: any = await this.runtime.fork(entryId);
     await this.bind();
     return r?.selectedText ?? r?.editorText ?? "";
+  }
+
+  /** Name an unnamed session from what the user asked, once its context passes AUTO_NAME_TOKENS. A name the user set always wins. */
+  private async autoName() {
+    const s = this.session;
+    if (this.autoNamed || s.sessionName || !s.model) return;
+    let tokens: number | null | undefined;
+    try {
+      tokens = s.getContextUsage()?.tokens;
+    } catch {
+      return;
+    }
+    if (!tokens || tokens < AUTO_NAME_TOKENS) return;
+    this.autoNamed = true;
+    const asked = s.messages.filter((m: any) => m.role === "user").map((m: any) => textOf(m.content).slice(0, 1500)).filter(Boolean);
+    const digest = [...new Set([...asked.slice(0, 3), ...asked.slice(-3)])].join("\n---\n");
+    if (!digest) return;
+    try {
+      // The agent's own stream function resolves the provider's auth; a fresh sessionId keeps it off the session's prompt cache.
+      const stream: any = await s.agent.streamFunction(
+        s.model,
+        {
+          systemPrompt: "You name coding sessions. Reply with only a title of 3 to 6 words, in sentence case, saying what the work is about. No quotes, no trailing period.",
+          messages: [{ role: "user", content: `What the user asked in this session:\n\n${digest}`, timestamp: Date.now() }],
+        } as any,
+        { sessionId: randomUUID(), maxTokens: 300, cacheRetention: "none" } as any,
+      );
+      const name = cleanTitle(textOf((await stream.result()).content));
+      if (name && this.session === s && !s.sessionName) s.setSessionName(name);
+    } catch {
+      /* best-effort: the first message stays the title */
+    }
   }
 
   rename(name: string) {

@@ -255,3 +255,30 @@ test("user shell commands (!cmd / !!cmd) stream, persist and respect excludeFrom
   assert.match(ctx, /echo one/);
   assert.doesNotMatch(ctx, /exit 4/);
 });
+
+test("names an unnamed session itself once its context passes 70k tokens", async () => {
+  const { cleanTitle } = await import("../src/host.ts");
+  assert.equal(cleanTitle('Title: "Fix the login bug."\nmore'), "Fix the login bug");
+  await host.newSession();
+  const s = host.session;
+  const real = s.getContextUsage.bind(s);
+  let tokens = 1000;
+  s.getContextUsage = () => ({ ...(real() ?? { contextWindow: 200_000 }), tokens, percent: null });
+  try {
+    faux.setResponses([fauxAssistantMessage("Small answer.")]);
+    await run("please fix the login redirect");
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(host.state().name, undefined, "no name below the threshold");
+
+    tokens = 80_000;
+    faux.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("Fix login redirect.")]);
+    const named = new Promise<void>((resolve) => {
+      const off = host.subscribe(() => host.state().name && (off(), resolve()));
+    });
+    await run("and keep the session after redirect");
+    await named;
+    assert.equal(host.state().name, "Fix login redirect");
+  } finally {
+    s.getContextUsage = real;
+  }
+});
