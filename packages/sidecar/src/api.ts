@@ -45,6 +45,12 @@ export function samePath(a?: string, b?: string): boolean {
   return process.platform === "win32" || process.platform === "darwin" ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
 }
 
+const sectionName = (v: unknown) => {
+  const name = str(v, "name", 200).replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!name) throw new ApiError("bad_request", "name is required");
+  return name;
+};
+
 const optStr = (v: unknown, name: string, max = 200_000) => (v === undefined || v === null ? undefined : str(v, name, max));
 
 /** Resolve the Host a project-scoped call targets. */
@@ -56,6 +62,12 @@ export function registerMethod(name: string, fn: Handler) {
   extra.set(name, fn);
 }
 
+/** Settings the app manages through dedicated methods; never read or written raw. */
+const INTERNAL_SETTING = /^(lan\.|plugins$|mcpControl\.)/;
+function publicSettings(app: App) {
+  return Object.fromEntries(Object.entries(app.store.data.settings).filter(([k]) => !INTERNAL_SETTING.test(k)));
+}
+
 const methods: Record<string, Handler> = {
   // ------------------------------------------------------------ app
   "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames(), credentialStorage: app.credentialStorage, platform: process.platform }),
@@ -63,12 +75,14 @@ const methods: Record<string, Handler> = {
   "projects.open": async (p, app) => app.openProject(str(p.path, "path", 4096)),
   "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),
   "projects.pin": (p, app) => (app.pinProject(str(p.id, "id", 64), !!p.pinned), app.projects()),
-  "settings.get": (_p, app) => app.store.data.settings,
+  "settings.get": (_p, app) => publicSettings(app),
   "settings.set": (p, app) => {
     const key = str(p.key, "key", 100);
     if (!/^[a-zA-Z][\w.]*$/.test(key)) throw new ApiError("bad_request", "invalid setting key");
+    // Paired devices, plugin enablement and the MCP control server have their own methods.
+    if (INTERNAL_SETTING.test(key)) throw new ApiError("bad_request", `${key} is managed by the app`);
     app.store.setSetting(key, p.value);
-    return app.store.data.settings;
+    return publicSettings(app);
   },
 
   // --------------------------------------------------------- models
@@ -158,8 +172,40 @@ const methods: Record<string, Handler> = {
     const file = str(p.path, "path", 4096);
     const known = (await h.listSessions()).find((s: any) => samePath(s.path, file));
     if (!known) throw new ApiError("not_found", "unknown session");
-    h.setSessionFlags(known.path, { pinned: p.pinned, archived: p.archived });
+    let section: string | undefined;
+    if (p.section !== undefined) {
+      // null / "" takes the session out of its section.
+      section = p.section ? str(p.section, "section", 64) : "";
+      if (section && !h.sections().some((x) => x.id === section)) throw new ApiError("not_found", "unknown section");
+    }
+    h.setSessionFlags(known.path, { pinned: p.pinned, archived: p.archived, section });
     return h.listSessions();
+  },
+  "sections.list": async (p, app) => (await host(p, app)).sections(),
+  "sections.create": async (p, app) => {
+    const h = await host(p, app);
+    return h.setSections([...h.sections(), { id: crypto.randomUUID().slice(0, 8), name: sectionName(p.name) }]);
+  },
+  "sections.rename": async (p, app) => {
+    const h = await host(p, app);
+    const id = str(p.id, "id", 64);
+    if (!h.sections().some((x) => x.id === id)) throw new ApiError("not_found", "unknown section");
+    const name = sectionName(p.name);
+    return h.setSections(h.sections().map((x) => (x.id === id ? { ...x, name } : x)));
+  },
+  "sections.delete": async (p, app) => {
+    const h = await host(p, app);
+    const id = str(p.id, "id", 64);
+    return h.setSections(h.sections().filter((x) => x.id !== id));
+  },
+  "sections.reorder": async (p, app) => {
+    const h = await host(p, app);
+    if (!Array.isArray(p.ids)) throw new ApiError("bad_request", "ids must be an array");
+    const list = h.sections();
+    const byId = new Map(list.map((x) => [x.id, x]));
+    const ids = p.ids.map((v: unknown) => str(v, "ids[]", 64));
+    if (ids.length !== list.length || new Set(ids).size !== ids.length || !ids.every((id: string) => byId.has(id))) throw new ApiError("bad_request", "ids must list every section once");
+    return h.setSections(ids.map((id: string) => byId.get(id)!));
   },
   "files.search": async (p, app) => (await host(p, app)).files(optStr(p.query, "query", 500) ?? "", 40),
   "trust.set": async (p, app) => {

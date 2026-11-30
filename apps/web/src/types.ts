@@ -103,7 +103,15 @@ export interface SessionInfo {
   parent?: string;
   pinned?: boolean;
   archived?: boolean;
+  /** Id of the user section it is filed under. */
+  section?: string;
   snippet?: string;
+}
+
+/** A user-made sidebar section (per project, in display order). */
+export interface Section {
+  id: string;
+  name: string;
 }
 
 export interface ProviderInfo {

@@ -186,15 +186,34 @@ test("LAN: pairing code exchanges for a device token; wrong codes lock out", asy
   const r = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
   assert.equal(r.status, 200);
   assert.equal((await pair(st.code)).status, 401); // single use
-  const status = await call("lan.status");
+  const dev = (method: string, params: object = {}) =>
+    fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method, params }) });
+  // A paired device gets a narrower API than the desktop.
+  for (const m of ["state", "sessions.list", "plugins.list"]) assert.equal((await dev(m)).status, 200, m);
+  for (const [m, p] of [["lan.enable", {}], ["lan.setDeviceApprovals", {}], ["settings.set", { key: "x", value: 1 }], ["mode.set", { mode: "bypass" }], ["providers.setKey", { provider: "openai", key: "k" }], ["plugins.install", { source: "bundled:theme-nord" }], ["bash", { command: "id" }], ["goal.set", {}]] as const) {
+    const r = await dev(m, p);
+    assert.equal(r.status, 403, m);
+    assert.equal((await r.json()).code, "forbidden");
+  }
+  // Device token hashes and other internal settings never leave through settings.get/set.
+  assert.ok(!("lan.devices" in (await call("settings.get"))));
+  await assert.rejects(call("settings.set", { key: "lan.devices", value: [] }), /managed by the app/);
+  // Approvals need the per-device opt-in, and never save "don't ask again" rules.
+  assert.equal((await dev("approve", { id: "nope", allow: true })).status, 403);
+  let status = await call("lan.status");
   assert.equal(status.devices.length, 1);
+  assert.equal(status.devices[0].approvals, undefined);
+  status = await call("lan.setDeviceApprovals", { id: status.devices[0].id, enabled: true });
+  assert.equal(status.devices[0].approvals, true);
+  assert.equal((await dev("approve", { id: "nope", allow: true, remember: "project" })).status, 403);
+  assert.equal((await dev("approve", { id: "nope", allow: true })).status, 404); // past the permission gate
   await call("lan.revoke", { id: status.devices[0].id });
   const denied = await fetch(url + "/api/call", { method: "POST", headers: { "content-type": "application/json", "x-harness-token": token }, body: JSON.stringify({ method: "projects.list" }) });
   assert.equal(denied.status, 401);
   await call("lan.disable");
 });
 
-test("rename a session that is not open", async () => {
+test("rename a session that is not open; sidebar sections", async () => {
   // Each App has its own model runtime: register the scripted model here too.
   const app2 = await App.create({ offline: true, storeFile: path.join(base, "state2.json"), setupModels: (rt: any) => {
     rt.registerNativeProvider(faux.provider);
@@ -215,6 +234,34 @@ test("rename a session that is not open", async () => {
     const after = (await call2("sessions.list")).find((s: any) => s.path === first);
     assert.equal(after?.name, "Renamed elsewhere");
     await assert.rejects(call2("session.rename", { path: "/etc/passwd", name: "x" }), /unknown session/);
+
+    // Sections: create, rename, reorder, file a session, delete.
+    assert.deepEqual(await call2("sections.list"), []);
+    await call2("sections.create", { name: "  Bugs  " });
+    let secs = await call2("sections.create", { name: "Ideas" });
+    assert.deepEqual(secs.map((x: any) => x.name), ["Bugs", "Ideas"]);
+    const [bugs, ideas] = secs.map((x: any) => x.id);
+    await assert.rejects(call2("sections.create", { name: "   " }), /name is required/);
+    secs = await call2("sections.rename", { id: ideas, name: "Later" });
+    assert.equal(secs[1].name, "Later");
+    secs = await call2("sections.reorder", { ids: [ideas, bugs] });
+    assert.deepEqual(secs.map((x: any) => x.id), [ideas, bugs]);
+    await assert.rejects(call2("sections.reorder", { ids: [ideas] }), /every section/);
+    await call2("session.flags", { path: first, pinned: true });
+    let list = await call2("session.flags", { path: first, section: bugs });
+    let s = list.find((x: any) => x.path === first);
+    assert.equal(s.section, bugs);
+    assert.equal(s.pinned, true); // other flags are left alone
+    await assert.rejects(call2("session.flags", { path: first, section: "nope" }), /unknown section/);
+    list = await call2("session.flags", { path: first, section: null });
+    assert.equal(list.find((x: any) => x.path === first).section, undefined);
+    await call2("session.flags", { path: first, section: ideas });
+    secs = await call2("sections.delete", { id: ideas });
+    assert.deepEqual(secs.map((x: any) => x.id), [bugs]);
+    s = (await call2("sessions.list")).find((x: any) => x.path === first);
+    assert.equal(s.section, undefined); // back to the date groups
+    app2.store.flush();
+    assert.deepEqual((Object.values(JSON.parse(fs.readFileSync(path.join(base, "state2.json"), "utf8")).sections)[0] as any[]).map((x: any) => x.name), ["Bugs"]);
   } finally {
     await app2.dispose();
   }

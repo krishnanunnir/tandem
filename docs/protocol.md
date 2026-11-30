@@ -82,7 +82,12 @@ opened project). Every event emitted by a project carries `p: projectId`.
 | `session.new` / `session.open` | – / `{path}` | `State` |
 | `session.rename` | `{name}` | `State` |
 | `session.forkPoints` / `session.fork` | – / `{entryId}` | `[{entryId,text}]` / `{text}` |
-| `session.flags` | `{path, pinned?, archived?}` | sessions list |
+| `session.flags` | `{path, pinned?, archived?, section?}` (`section: null` takes it out of its section) | sessions list |
+| `sections.list` | – | `[{id, name}]` user sidebar sections, in order |
+| `sections.create` | `{name}` | sections |
+| `sections.rename` | `{id, name}` | sections |
+| `sections.delete` | `{id}` (its sessions go back to the date groups) | sections |
+| `sections.reorder` | `{ids}` (every section id once, new order) | sections |
 | `session.resume` | – | `{status}` (continues interrupted work) |
 
 ### Delegation (project-scoped)

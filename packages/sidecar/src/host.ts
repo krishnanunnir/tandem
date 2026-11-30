@@ -582,10 +582,22 @@ export class Host {
     this.emit({ t: "state", state: this.state() });
   }
 
-  setSessionFlags(file: string, flags: { pinned?: boolean; archived?: boolean }) {
+  setSessionFlags(file: string, flags: { pinned?: boolean; archived?: boolean; section?: string }) {
     if (!this.opts.store) throw new Error("no store");
     this.opts.store.setSessionFlags(file, flags);
     this.emit({ t: "sessions_changed" });
+  }
+
+  /** User sidebar sections for this project, in display order. */
+  sections() {
+    return this.opts.store?.sections(this.cwd) ?? [];
+  }
+
+  setSections(list: { id: string; name: string }[]) {
+    if (!this.opts.store) throw new Error("no store");
+    this.opts.store.setSections(this.cwd, list);
+    this.emit({ t: "sessions_changed" });
+    return this.sections();
   }
 
   /** Sessions for this project, newest first. `query` searches titles and full message text. */
