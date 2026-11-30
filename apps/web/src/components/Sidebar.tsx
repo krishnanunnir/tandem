@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons";
 import { act, newSession, openSession, openSettings, renameSession, ui } from "../actions";
-import { app, toast, useApp } from "../store";
+import { app, toast, useApp, useProject } from "../store";
 import type { ProjectView } from "../store";
 import type { Project, Section, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
@@ -224,6 +224,8 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
   const opening = !!pending && pending.from === cur;
   const activePath = opening ? pending!.path : cur;
   const { children, status } = useApp();
+  // The project's own session; while a child or side session is open it is not `view`, but its row still shows its state.
+  const own = useProject(pid);
 
   // Search results are not cached: the cache holds the unfiltered list.
   const fetched = useRef(false);
@@ -328,14 +330,14 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
         </div>
       );
     const c = children.find((x) => x.sessionFile === r.s.path);
-    const here = !c && r.s.path === cur;
+    const here = !c && r.s.path === own.state?.sessionFile;
     return (
       <SessionRow
         key={r.s.path}
         s={r.s}
         active={r.s.path === activePath}
-        busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && view.busy}
-        approvals={c ? status[c.id]?.approvals ?? 0 : here ? view.approvals.length : 0}
+        busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && own.busy}
+        approvals={c ? status[c.id]?.approvals ?? 0 : here ? own.approvals.length : 0}
         childId={c?.id}
         depth={r.depth}
         onChanged={setList}
