@@ -51,20 +51,36 @@ export class Store {
   constructor(file: string) {
     this.file = file;
     this.data = structuredClone(EMPTY);
+    let text: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (raw && typeof raw === "object") {
-        this.data = {
-          version: 1,
-          projects: Array.isArray(raw.projects) ? raw.projects : [],
-          sessions: raw.sessions && typeof raw.sessions === "object" ? raw.sessions : {},
-          sections: raw.sections && typeof raw.sections === "object" ? raw.sections : {},
-          settings: raw.settings && typeof raw.settings === "object" ? raw.settings : {},
-        };
-      }
+      text = fs.readFileSync(file, "utf8");
     } catch {
-      /* first run */
+      return; // first run
     }
+    let raw: any;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      // Keep the unreadable file (a manual edit, a sync tool) instead of overwriting it on the next save.
+      const backup = `${file}.corrupt-${Date.now()}`;
+      try {
+        fs.renameSync(file, backup);
+      } catch {
+        /* the next save still replaces it */
+      }
+      console.error(`[harness] ${file} is not valid JSON (${(err as Error).message}); moved it to ${backup} and started fresh`);
+      return;
+    }
+    const obj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+    if (!obj(raw)) return;
+    // Drop malformed entries one by one, so one bad record never breaks every call.
+    this.data = {
+      version: 1,
+      projects: Array.isArray(raw.projects) ? raw.projects.filter((p: any) => obj(p) && typeof p.id === "string" && typeof p.path === "string") : [],
+      sessions: obj(raw.sessions) ? Object.fromEntries(Object.entries(raw.sessions).filter(([, v]) => obj(v))) : {},
+      sections: obj(raw.sections) ? Object.fromEntries(Object.entries(raw.sections).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, (v as any[]).filter((x) => obj(x) && typeof x.id === "string")])) : {},
+      settings: obj(raw.settings) ? raw.settings : {},
+    };
   }
 
   save() {

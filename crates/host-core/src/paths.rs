@@ -43,9 +43,10 @@ pub fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-/// `~` expansion followed by `path.resolve(cwd, p)`.
+/// `~` expansion (only `~` alone or `~/…`, as in a shell: `~notes.txt` is a file) followed by `path.resolve(cwd, p)`.
 pub fn resolve_lexical(cwd: &Path, p: &str) -> PathBuf {
-    let expanded: PathBuf = if let Some(rest) = p.strip_prefix('~') {
+    let home_rest = p.strip_prefix('~').filter(|r| r.is_empty() || r.starts_with(['/', '\\']));
+    let expanded: PathBuf = if let Some(rest) = home_rest {
         // path.join(home, rest): rest's leading separators do not make it absolute.
         let rest = rest.trim_start_matches(['/', '\\']);
         if rest.is_empty() {
@@ -174,7 +175,7 @@ mod tests {
         assert_eq!(resolve_lexical(cwd, "/etc/./passwd"), PathBuf::from("/etc/passwd"));
         assert_eq!(resolve_lexical(cwd, "~"), home_dir());
         assert_eq!(resolve_lexical(cwd, "~/x"), home_dir().join("x"));
-        assert_eq!(resolve_lexical(cwd, "~x"), home_dir().join("x"));
+        assert_eq!(resolve_lexical(cwd, "~x"), PathBuf::from("/a/b/~x"));
     }
 
     #[test]

@@ -9,10 +9,10 @@ const AUTO: [number, string][] = [[0, "Off"], [7, "7 days"], [14, "14 days"], [3
 
 /** Archived sessions of the active project; the sidebar never lists them. */
 export function ArchivedPane({ view, onClose }: { view: ProjectView; onClose: () => void }) {
-  const list = useCall<SessionInfo[]>("sessions.list", { projectId: view.id }, [view.id, view.sessionsVersion]);
+  const list = useCall<SessionInfo[]>("sessions.list", { projectId: view.id, archived: true }, [view.id, view.sessionsVersion]);
   const archived = (list.data ?? []).filter((s) => s.archived && s.kind !== "agent");
   const restore = async (s: SessionInfo) => {
-    const l = await act<SessionInfo[]>("session.flags", { projectId: view.id, path: s.path, archived: false }, "Moved back to the sidebar");
+    const l = await act<SessionInfo[]>("session.flags", { projectId: view.id, path: s.path, archived: false, listArchived: true }, "Moved back to the sidebar");
     if (l) list.setData(l);
   };
   const settings = useCall<Record<string, unknown>>("settings.get", {}, []);

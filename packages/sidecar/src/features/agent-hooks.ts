@@ -6,6 +6,7 @@
  */
 
 import { spawn } from "node:child_process";
+import { scrubbedEnv } from "../hostcore.ts";
 
 export type HookSpec = Record<string, { matcher?: string; hooks?: { type?: string; command?: string; timeout?: number }[] }[]>;
 
@@ -25,7 +26,7 @@ function matches(matcher: string | undefined, tool: string) {
 
 function run(command: string, input: unknown, cwd: string, timeoutS = 60) {
   return new Promise<{ code: number; out: string; err: string }>((resolve) => {
-    const p = spawn("sh", ["-c", command], { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, CLAUDE_PROJECT_DIR: cwd } });
+    const p = spawn("sh", ["-c", command], { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...scrubbedEnv(), CLAUDE_PROJECT_DIR: cwd } });
     let out = "";
     let err = "";
     const timer = setTimeout(() => p.kill("SIGKILL"), timeoutS * 1000);

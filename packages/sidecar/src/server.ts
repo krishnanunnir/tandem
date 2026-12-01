@@ -104,14 +104,13 @@ export function createServer(app: App, opts: ServerOptions) {
     new Promise((resolve, reject) => {
       let size = 0;
       const chunks: Buffer[] = [];
+      // Past the limit, keep draining instead of destroying the socket, so the client still gets the 413.
       req.on("data", (c: Buffer) => {
         size += c.length;
-        if (size > MAX_BODY) {
-          reject(new ApiError("too_large", "request body too large"));
-          req.destroy();
-        } else chunks.push(c);
+        if (size <= MAX_BODY) chunks.push(c);
       });
       req.on("end", () => {
+        if (size > MAX_BODY) return reject(new ApiError("too_large", "request body too large"));
         try {
           resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {});
         } catch {
@@ -138,7 +137,12 @@ export function createServer(app: App, opts: ServerOptions) {
 
   const serveStatic = (res: http.ServerResponse, pathname: string) => {
     if (!webDir) return false;
-    const rel = decodeURIComponent(pathname).replace(/^\/+/, "");
+    let rel: string;
+    try {
+      rel = decodeURIComponent(pathname).replace(/^\/+/, "");
+    } catch {
+      return false; // malformed %-escape: fall back to the page
+    }
     const file = path.resolve(webDir, rel);
     if (!file.startsWith(path.resolve(webDir) + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return false;
     const type = TYPES[path.extname(file)] ?? "application/octet-stream";
@@ -152,7 +156,7 @@ export function createServer(app: App, opts: ServerOptions) {
       if (!isLoopbackHost(req.headers.host)) return send(res, 403, { error: "forbidden host" });
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
 
-      if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
+      if ((req.method === "GET" || req.method === "HEAD") && !url.pathname.startsWith("/api/")) {
         if (url.pathname === "/" || url.pathname === "/index.html") return servePage(res);
         if (serveStatic(res, url.pathname)) return;
         return servePage(res); // SPA fallback
@@ -175,12 +179,13 @@ export function createServer(app: App, opts: ServerOptions) {
       if (req.method === "POST" && url.pathname === "/api/call") {
         if (!String(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "expected application/json" });
         const body = await readJson(req);
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError("bad_request", "body must be a JSON object");
         const result = await dispatch(app, String(body.method ?? ""), body.params ?? {});
         return send(res, 200, { result: result ?? null });
       }
       return send(res, 404, { error: "not found" });
     } catch (err: any) {
-      const code = err instanceof ApiError ? (err.code === "not_found" ? 404 : err.code === "too_large" ? 413 : 400) : 400;
+      const code = err instanceof ApiError ? ({ not_found: 404, too_large: 413, forbidden: 403 } as Record<string, number>)[err.code] ?? 400 : 500;
       return send(res, code, { error: String(err?.message ?? err), code: err?.code });
     }
   });

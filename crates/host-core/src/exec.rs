@@ -23,12 +23,18 @@ use crate::out::Out;
 const EXIT_GRACE: Duration = Duration::from_millis(250);
 const KILL_GRACE: Duration = Duration::from_secs(2);
 
-pub fn secret_env_name(name: &str) -> bool {
-    static RX: OnceLock<Regex> = OnceLock::new();
-    RX.get_or_init(|| {
-        Regex::new(r"(?i)(api[_-]?key|token|secret|password|passwd|credential|private[_-]?key|session[_-]?key)").unwrap()
-    })
-    .is_match(name)
+/// Variables removed before shell commands run: secret-looking names (`*_TOKEN`, `*_KEY`, `MYSQL_PWD`,
+/// `SENTRY_DSN`, `GITHUB_PAT`…) and any value with a password in a URL (`DATABASE_URL=postgres://u:p@h`).
+/// Keep the patterns in step with `SECRET_ENV` in packages/sidecar/src/hostcore.ts.
+pub fn secret_env(name: &str, value: &str) -> bool {
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    let name_rx = NAME.get_or_init(|| {
+        Regex::new(r"(?i)api[_-]?key|token|secret|password|passwd|credential|private[_-]?key|session[_-]?key|(^|_)(key|pwd|pass|pat|auth|dsn)(_|$)").unwrap()
+    });
+    let value_rx = VALUE.get_or_init(|| Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://[^/@\s:]*:[^/@\s]+@").unwrap());
+    // The ssh agent socket is not a secret, and git over ssh needs it.
+    name != "SSH_AUTH_SOCK" && (name_rx.is_match(name) || value_rx.is_match(value))
 }
 
 pub struct Handle {
@@ -175,9 +181,9 @@ pub fn run(reg: &Registry, out: &Arc<Out>, spec: ExecSpec) -> R<Value> {
         cmd.process_group(0);
     }
     if spec.scrub {
-        for (k, _) in std::env::vars_os() {
+        for (k, v) in std::env::vars_os() {
             let name = k.to_string_lossy();
-            if secret_env_name(&name) && !spec.env_allow.contains(name.as_ref()) {
+            if secret_env(&name, &v.to_string_lossy()) && !spec.env_allow.contains(name.as_ref()) {
                 cmd.env_remove(&k);
             }
         }
@@ -301,4 +307,41 @@ pub fn run(reg: &Registry, out: &Arc<Out>, spec: ExecSpec) -> R<Value> {
         None => {}
     }
     Ok(res)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret_env;
+
+    #[test]
+    fn secret_env_names_and_values() {
+        for (k, v) in [
+            ("AWS_SECRET_ACCESS_KEY", "x"),
+            ("GH_TOKEN", "x"),
+            ("OPENAI_API_KEY", "x"),
+            ("OPENAI_KEY", "x"),
+            ("STRIPE_KEY", "x"),
+            ("AWS_ACCESS_KEY_ID", "x"),
+            ("MYSQL_PWD", "x"),
+            ("SMTP_PASS", "x"),
+            ("SENTRY_DSN", "https://abc@o1.ingest.sentry.io/1"),
+            ("GITHUB_PAT", "x"),
+            ("NPM_CONFIG__AUTH", "x"),
+            ("DATABASE_URL", "postgres://user:hunter2@db:5432/app"),
+            ("REDIS_URL", "redis://:hunter2@cache:6379"),
+        ] {
+            assert!(secret_env(k, v), "{k} should be scrubbed");
+        }
+        for (k, v) in [
+            ("PATH", "/usr/bin"),
+            ("HOME", "/home/u"),
+            ("KEYBOARD", "us"),
+            ("XAUTHORITY", "/tmp/x"),
+            ("SSH_AUTH_SOCK", "/tmp/agent.sock"),
+            ("DATABASE_URL", "postgres://db:5432/app"),
+            ("HOMEPAGE_URL", "https://example.com/a@b"),
+        ] {
+            assert!(!secret_env(k, v), "{k} should be kept");
+        }
+    }
 }

@@ -65,7 +65,7 @@ const rel = (from: string, to: string) => path.relative(from, to).split(path.sep
 
 export async function gitStatus(cwd: string) {
   const isRepo = (await run(cwd, "git", ["rev-parse", "--is-inside-work-tree"])).out.trim() === "true";
-  if (!isRepo) return { repo: false, branch: "", ahead: 0, behind: 0, files: [] };
+  if (!isRepo) return { repo: false, branch: "", ahead: 0, behind: 0, files: [], more: 0 };
   const out = await git(cwd, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"]);
   let branch = "";
   let ahead = 0;
@@ -103,20 +103,27 @@ export async function gitStatus(cwd: string) {
       counts.set(m[3], [prev[0] + (m[1] === "-" ? 0 : +m[1]), prev[1] + (m[2] === "-" ? 0 : +m[2])]);
     }
   }
-  for (const f of files) {
+  // Untracked files have no numstat; count their lines asynchronously, and only for the first few,
+  // so a big un-ignored folder never blocks the sidecar's one thread.
+  let toCount = UNTRACKED_COUNTED;
+  await Promise.all(files.map(async (f) => {
     const c = counts.get(f.path);
     if (c) (f.added = c[0]), (f.removed = c[1]);
-    else if (f.index === "?") {
+    else if (f.index === "?" && toCount-- > 0) {
       try {
-        const st = fs.statSync(path.join(cwd, f.path));
-        if (st.size < 2_000_000) f.added = fs.readFileSync(path.join(cwd, f.path), "utf8").split("\n").length;
+        const file = path.join(cwd, f.path);
+        if ((await fs.promises.stat(file)).size < 2_000_000) f.added = (await fs.promises.readFile(file, "utf8")).split("\n").length;
       } catch {
         /* ignore */
       }
     }
-  }
-  return { repo: true, branch, ahead, behind, files };
+  }));
+  // The panel renders every row; past the cap it shows "+N more" and stages everything with ".".
+  return { repo: true, branch, ahead, behind, files: files.slice(0, STATUS_FILES_MAX), more: Math.max(0, files.length - STATUS_FILES_MAX) };
 }
+
+const STATUS_FILES_MAX = 1000;
+const UNTRACKED_COUNTED = 200;
 
 const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", ".next", "dist", "build", "target", ".cache"]);
 
@@ -144,8 +151,9 @@ export function registerWorkspace() {
   registerMethod("git.revert", async (p, app) => {
     const h = await host(p, app);
     const list = paths(h, p.paths);
-    const status = await gitStatus(h.cwd);
-    const untracked = list.filter((f) => status.files.some((x) => x.path === f && x.index === "?"));
+    // Ask git directly: the status list is capped, so it may not hold every path.
+    const others = new Set((await git(h.cwd, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...list])).split("\0"));
+    const untracked = list.filter((f) => others.has(f.split(path.sep).join("/")));
     const tracked = list.filter((f) => !untracked.includes(f));
     if (tracked.length) await git(h.cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...tracked]);
     for (const f of untracked) fs.rmSync(inside(h, f), { force: true });
@@ -184,7 +192,13 @@ export function registerWorkspace() {
     const dir = p.dir ? inside(h, p.dir) : h.guard.root;
     const entries = fs.readdirSync(dir, { withFileTypes: true })
       .filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
-      .map((e) => ({ name: e.name, path: rel(h.guard.root, path.join(dir, e.name)), dir: e.isDirectory() }))
+      .map((e) => {
+        const full = path.join(dir, e.name);
+        // Dirent.isDirectory() is false for a symlink; follow it (a broken link stays a file).
+        let isDir = e.isDirectory();
+        if (e.isSymbolicLink()) try { isDir = fs.statSync(full).isDirectory(); } catch { /* broken or looping link: a file */ }
+        return { name: e.name, path: rel(h.guard.root, full), dir: isDir };
+      })
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     return entries.slice(0, 2000);
   });

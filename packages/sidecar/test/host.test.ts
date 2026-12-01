@@ -154,6 +154,12 @@ test("snapshot pairs tool calls with results; sessions list, new, open, fork", a
   const miss = await host.listSessionsPage("no-such-text-anywhere", 1);
   assert.deepEqual(miss.sessions, []);
   assert.equal(miss.more, list.length > 1);
+  // The parse cache keeps no session text (#20); a search still reads it.
+  assert.ok([...(host as any).sessionCache.values()].every((c: any) => !("allMessagesText" in c.info)));
+  const first = list.find((s: any) => s.path === firstFile);
+  const hit = await host.listSessionsPage(first.title.slice(0, 6));
+  assert.ok(hit.sessions.some((s: any) => s.path === firstFile));
+  assert.ok([...(host as any).sessionCache.values()].every((c: any) => !("allMessagesText" in c.info)));
   await assert.rejects(host.openSession("/etc/passwd"), /unknown session/);
 
   await host.openSession(firstFile);
@@ -196,6 +202,13 @@ test("server: host check, token, call API and SSE stream", async () => {
     assert.equal((await call("mode.set", { mode: "nope" })).status, 400);
     assert.equal((await call("does.not.exist")).status, 404);
     assert.equal((await fetch(url + "/api/call", { method: "POST", headers: { "x-harness-token": "t0k3n" }, body: "{}" })).status, 415);
+    const nullBody = await fetch(url + "/api/call", { method: "POST", headers: H, body: "null" });
+    assert.deepEqual([nullBody.status, (await nullBody.json()).error], [400, "body must be a JSON object"]);
+    assert.equal((await call("state", { projectId: "nope" })).status, 404);
+    assert.equal((await fetch(url + "/%E0%A4%A")).status, 200);
+    assert.equal((await fetch(url + "/", { method: "HEAD" })).status, 200);
+    const big = await fetch(url + "/api/call", { method: "POST", headers: H, body: "x".repeat((32 << 20) + 1) });
+    assert.equal(big.status, 413);
 
     const ac = new AbortController();
     const stream = await fetch(url + "/api/stream?token=t0k3n", { signal: ac.signal });
@@ -265,29 +278,25 @@ test("user shell commands (!cmd / !!cmd) stream, persist and respect excludeFrom
   assert.doesNotMatch(ctx, /exit 4/);
 });
 
-test("names an unnamed session itself once its context passes 70k tokens", async () => {
+test("names an unnamed session itself after its first reply, in at most 4 words", async () => {
   const { cleanTitle } = await import("../src/host.ts");
   assert.equal(cleanTitle('Title: "Fix the login bug."\nmore'), "Fix the login bug");
+  assert.equal(cleanTitle("Fix the login redirect after OAuth sign in"), "Fix the login redirect");
   await host.newSession();
-  const s = host.session;
-  const real = s.getContextUsage.bind(s);
-  let tokens = 1000;
-  s.getContextUsage = () => ({ ...(real() ?? { contextWindow: 200_000 }), tokens, percent: null });
-  try {
-    faux.setResponses([fauxAssistantMessage("Small answer.")]);
-    await run("please fix the login redirect");
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(host.state().name, undefined, "no name below the threshold");
+  faux.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("Fix login redirect.")]);
+  const named = new Promise<void>((resolve) => {
+    const off = host.subscribe(() => host.state().name && (off(), resolve()));
+  });
+  await run("please fix the login redirect");
+  await named;
+  assert.equal(host.state().name, "Fix login redirect");
+});
 
-    tokens = 80_000;
-    faux.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("Fix login redirect.")]);
-    const named = new Promise<void>((resolve) => {
-      const off = host.subscribe(() => host.state().name && (off(), resolve()));
-    });
-    await run("and keep the session after redirect");
-    await named;
-    assert.equal(host.state().name, "Fix login redirect");
-  } finally {
-    s.getContextUsage = real;
-  }
+test("@-mention search reuses the file list until a tool call ends (#22)", async () => {
+  assert.ok((await host.files("a.txt")).includes("a.txt"));
+  fs.writeFileSync(path.join(proj, "zz-new.txt"), "");
+  assert.ok(!(await host.files("zz-new")).includes("zz-new.txt"), "a burst of keystrokes shares one listing");
+  faux.setResponses([fauxAssistantMessage([fauxToolCall("ls", {})], { stopReason: "toolUse" }), fauxAssistantMessage("ok")]);
+  await run("list the files");
+  assert.ok((await host.files("zz-new")).includes("zz-new.txt"), "a tool call refreshes it");
 });

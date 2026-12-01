@@ -76,7 +76,12 @@ const methods: Record<string, Handler> = {
   // ------------------------------------------------------------ app
   "app.info": (_p, app) => ({ projects: app.projects(), methods: methodNames(), credentialStorage: app.credentialStorage, platform: process.platform }),
   "projects.list": (_p, app) => app.projects(),
-  "projects.open": async (p, app) => app.openProject(str(p.path, "path", 4096)),
+  "projects.open": async (p, app) => {
+    const dir = str(p.path, "path", 4096).trim();
+    // A relative path would resolve against the sidecar's own cwd, which the user never chose.
+    if (!path.isAbsolute(dir)) throw new ApiError("bad_request", "path must be absolute");
+    return app.openProject(dir);
+  },
   "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),
   "projects.pin": (p, app) => (app.pinProject(str(p.id, "id", 64), !!p.pinned), app.projects()),
   "settings.get": (_p, app) => publicSettings(app),
@@ -91,7 +96,12 @@ const methods: Record<string, Handler> = {
 
   // --------------------------------------------------------- models
   "models.list": (_p, app) => app.listModels(),
-  "providers.setKey": async (p, app) => (await app.setApiKey(str(p.provider, "provider", 200), str(p.key, "key", 8000).trim()), app.listModels()),
+  "providers.setKey": async (p, app) => {
+    const key = str(p.key, "key", 8000).trim();
+    if (!key) throw new ApiError("bad_request", "key required");
+    await app.setApiKey(str(p.provider, "provider", 200), key);
+    return app.listModels();
+  },
   "providers.removeKey": async (p, app) => (await app.removeApiKey(str(p.provider, "provider", 200)), app.listModels()),
 
   // ----------------------------------------------- project: session
@@ -135,7 +145,9 @@ const methods: Record<string, Handler> = {
   },
   "thinking.set": async (p, app) => {
     const h = await host(p, app);
-    h.setThinking(str(p.level, "level", 40));
+    const level = str(p.level, "level", 40);
+    if (level !== "off" && !(h.state().thinkingLevels ?? []).includes(level)) throw new ApiError("bad_request", `unsupported thinking level ${level}`);
+    h.setThinking(level);
     return h.state();
   },
   compact: async (p, app) => {
@@ -147,6 +159,7 @@ const methods: Record<string, Handler> = {
   "sessions.list": async (p, app) => {
     const h = await host(p, app);
     const query = optStr(p.query, "query", 200) ?? "";
+    if (p.archived) return (await h.listSessionsPage(query, Infinity, true)).sessions;
     return p.limit === undefined ? h.listSessions(query) : h.listSessionsPage(query, pageLimit(p.limit));
   },
   "session.new": async (p, app) => {
@@ -189,6 +202,7 @@ const methods: Record<string, Handler> = {
     }
     h.setSessionFlags(known, { pinned: p.pinned === undefined ? undefined : !!p.pinned, archived: p.archived === undefined ? undefined : !!p.archived, section });
     // The sidebar passes its page size so the answer replaces its list without growing it.
+    if (p.listArchived) return (await h.listSessionsPage("", Infinity, true)).sessions; // the Archived pane
     return p.limit === undefined ? h.listSessions() : (await h.listSessionsPage("", pageLimit(p.limit))).sessions;
   },
   "sections.list": async (p, app) => (await host(p, app)).sections(),

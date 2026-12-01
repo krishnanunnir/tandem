@@ -137,13 +137,15 @@ export function Composer({ view }: { view: ProjectView }) {
     const before = v.slice(0, pos);
     const slash = /^\/(\S*)$/.exec(before);
     const at = /(^|\s)@([^\s@]*)$/.exec(before);
+    const seq = ++mentionSeq.current; // any later edit drops a pending file search
     if (slash) {
       const f = slash[1].toLowerCase();
       const all: Command[] = [...COMMANDS, ...skillCommands(skills.current, COMMANDS.map((c) => c.cmd), (t) => sendText(t))];
       const items = all.filter((c) => c.cmd.slice(1).startsWith(f));
       setMenu(items.length ? { kind: "cmd", items, sel: 0 } : null);
     } else if (at) {
-      const seq = ++mentionSeq.current;
+      await new Promise((r) => setTimeout(r, 100)); // debounce: only the last keystroke of a burst searches
+      if (seq !== mentionSeq.current) return;
       const files = await pcall<string[]>("files.search", { query: at[2] }).catch(() => [] as string[]);
       if (seq !== mentionSeq.current) return;
       setMenu(files.length ? { kind: "file", items: files.slice(0, 40), sel: 0, range: [pos - at[2].length - 1, pos] } : null);

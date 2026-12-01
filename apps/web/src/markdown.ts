@@ -29,7 +29,8 @@ export function highlight(code: string, lang?: string) {
   if (code.length > 200_000) return esc(code);
   const hash = HASH_COMMENT.has(lang);
   const rx = new RegExp(
-    (hash ? "(#.*$)" : "(\\/\\/.*$|\\/\\*[\\s\\S]*?\\*\\/|<!--[\\s\\S]*?-->)") +
+    // An unclosed /* or <!-- runs to the end of the input (as in an editor), so it is scanned once, not once per opener.
+    (hash ? "(#.*$)" : "(\\/\\/.*$|\\/\\*[\\s\\S]*?(?:\\*\\/|$(?![\\s\\S]))|<!--[\\s\\S]*?(?:-->|$(?![\\s\\S])))") +
       "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)" +
       "|\\b(\\d+(?:\\.\\d+)?)\\b" +
       "|\\b([A-Za-z_][\\w]*)(?=\\s*\\()" +
@@ -52,6 +53,18 @@ export function highlight(code: string, lang?: string) {
   return out + esc(code.slice(last));
 }
 
+const LINK_ATTRS = 'target="_blank" rel="noopener noreferrer"';
+// A URL may hold balanced parentheses (Wikipedia-style foo_(bar)); an unbalanced ")" ends it.
+const URL_CHAR = String.raw`(?:[^\s<()]|\([^\s<()]*\))`;
+const AUTOLINK = new RegExp(String.raw`(^|[\s(])(https?:\/\/${URL_CHAR}+)`, "g");
+const MD_LINK = new RegExp(String.raw`\[([^\]]+)\]\(((?:https?:\/\/|mailto:|\/|#)${URL_CHAR}*)\)`, "g");
+
+function emphasis(s: string) {
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
+  return s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+}
+
 function inline(text: string) {
   const codes: string[] = [];
   let s = text.replace(/`([^`\n]+)`/g, (_, c) => {
@@ -59,13 +72,18 @@ function inline(text: string) {
     return `\u0000${codes.length - 1}\u0000`;
   });
   s = esc(s);
+  // Links and images are stashed like inline code, so emphasis never runs inside a URL or an attribute.
+  const links: string[] = [];
+  const stash = (html: string) => (links.push(html), `\u0001${links.length - 1}\u0001`);
   // Local paths load through files.read in viz.ts; remote images stay links (the desktop CSP blocks them anyway).
-  s = s.replace(/!\[([^\]]*)\]\(((?![a-z][\w+.-]*:)[^\s()]+\.(?:png|jpe?g|gif|webp|svg))\)/gi, (_, a, u) => `<img class="md-img" data-local-src="${u}" alt="${a}">`);
-  s = s.replace(/\[([^\]]+)\]\(((?:https?:\/\/|mailto:|\/|#)[^\s)]*)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
-  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/g, (_, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
-  s = s.replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  s = s.replace(/!\[([^\]]*)\]\(((?![a-z][\w+.-]*:)[^\s()]+\.(?:png|jpe?g|gif|webp|svg))\)/gi, (_, a, u) => stash(`<img class="md-img" data-local-src="${u}" alt="${a}">`));
+  s = s.replace(MD_LINK, (_, t, u) => stash(`<a href="${u}" ${LINK_ATTRS}>${emphasis(t)}</a>`)); // link text is never autolinked
+  s = s.replace(AUTOLINK, (_, p, u: string) => {
+    const tail = u.match(/(?:[.,;:!?'"]|&quot;|&#39;)+$/)?.[0] ?? "";
+    const url = u.slice(0, u.length - tail.length);
+    return `${p}${stash(`<a href="${url}" ${LINK_ATTRS}>${url}</a>`)}${tail}`;
+  });
+  s = emphasis(s).replace(/\u0001(\d+)\u0001/g, (_, i) => links[+i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
 }
 

@@ -179,3 +179,54 @@ test("delegation tools never ask (the agent's own calls are checked); start_sess
   // start_session asks in the tool itself: an offer prompts the user in every mode.
   assert.equal(g.evaluate("start_session", { title: "x", prompt: "y" }).action, "allow");
 });
+
+test("read-only allowlist refuses writes, extra commands and outside reads (#10)", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  for (const mode of ["ask", "plan"] as const) {
+    g.setMode(mode);
+    for (const c of ["ls & touch pwned", "ls |& touch x", "uniq a.txt b.txt", "cat $HOME/.ssh/id_rsa", "cat ${HOME}/x", "tree -o out.txt", "find . -fprint0 out",
+      "sort --compress-program=sh a", "sort -T /tmp a", "git grep -Ocmd x", "git grep --open-files-in-pager=vi x", "cat {/etc/passwd,a.txt}",
+      "grep --file=/etc/passwd a.txt", "grep -f/etc/passwd a", "date -s 12:00", "date 0101", "file -C -m x", "jq -n env", "cat a.txt\rtouch x",
+      "cd - && cat x", "ls .*", "cat ~root/.profile"])
+      assert.notEqual(g.evaluate("bash", { command: c }).action, "allow", `${mode}: ${c}`);
+  }
+  g.setMode("ask");
+  for (const c of ["cat a.txt | grep 'x$'", "date +%Y", "date -Iseconds", "uniq -c a", "sort -u a", "tree -L 2"])
+    assert.equal(g.evaluate("bash", { command: c }).action, "allow", c);
+});
+
+test("dangerous commands warn in any spelling, and prefix rules never cover them or outside paths (#11)", () => {
+  for (const [c, w] of [["rm -r -f ~", "recursive force delete"], ["rm --recursive --force ~", "recursive force delete"], ["rm -R -f x", "recursive force delete"],
+    ["git push origin +main", "force push"], ["git clean -d -f", "discards local changes"], ["chmod 0777 x", "makes files world-writable"],
+    ["chmod a+rwx x", "makes files world-writable"], ["chmod o+w x", "makes files world-writable"], ["find / -delete", "deletes found files"],
+    ["dd of=/dev/disk2 if=x", "writes to a disk device"], ["bash <(curl x)", "runs a downloaded script"]])
+    assert.equal(bashWarning(c), w, c);
+  for (const c of ["rm -f build.log", "rm -r build", "chmod 755 x", "chmod go-w x", "git push origin main", "rm -r x; ls -f"]) assert.equal(bashWarning(c), undefined, c);
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  g.sessionRules.add("bash:rm");
+  assert.equal(g.evaluate("bash", { command: "rm -f build.log" }).action, "allow");
+  for (const c of ["rm -f ~/x", "rm -f $HOME/x", "rm -f ../x", "rm -f /etc/x", "rm -r -f ~"]) assert.equal(g.evaluate("bash", { command: c }).action, "ask", c);
+  assert.match(g.evaluate("bash", { command: "rm -f ~/x" }).reason, /outside the project/);
+});
+
+test("only ~ and ~/ mean home; ~notes.txt is a project file (#12)", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  assert.equal(realResolve(t.root, "~notes.txt"), path.join(g.root, "~notes.txt"));
+  assert.equal(realResolve(t.root, "~/x"), path.join(os.homedir(), "x"));
+  assert.deepEqual(g.evaluate("read", { path: "~$report.docx" }).action, "allow");
+  assert.equal(g.evaluate("write", { path: "~notes.txt" }, "acceptEdits").action, "allow");
+});
+
+test("files that lead to code execution or hold credentials always ask (#13)", () => {
+  const t = tmp();
+  const g = new Guard(t.root, t.rules);
+  for (const f of [".claude/agents/helper.md", ".claude/settings.json", ".claude/settings.local.json", ".claude/skills/x/SKILL.md", ".pi/extensions/x.ts",
+    ".mcp.json", ".git-credentials", ".aws/credentials", ".docker/config.json", ".kube/config"]) {
+    const v = g.evaluate("write", { path: f }, "acceptEdits");
+    assert.deepEqual([v.action, v.warning], ["ask", "sensitive file"], f);
+  }
+  assert.equal(g.evaluate("write", { path: ".claude/notes.md" }, "acceptEdits").action, "allow");
+});

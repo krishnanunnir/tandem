@@ -21,6 +21,8 @@ interface GitStatus {
   ahead?: number;
   behind?: number;
   files: GitFile[];
+  /** Changed files past the list's cap. */
+  more?: number;
 }
 
 const LABEL: Record<string, string> = { M: "modified", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "untracked" };
@@ -141,7 +143,7 @@ export default function Changes({ view }: { view: ProjectView }) {
             <div className="ch-group">
               <div className="ch-gh">
                 Staged <span className="faint">{staged.length}</span>
-                <button className="link" disabled={busy} onClick={() => run("git.unstage", staged.map((f) => f.path))}>
+                <button className="link" disabled={busy} onClick={() => run("git.unstage", status.more ? ["."] : staged.map((f) => f.path))}>
                   Unstage all
                 </button>
               </div>
@@ -152,13 +154,14 @@ export default function Changes({ view }: { view: ProjectView }) {
             <div className="ch-group">
               <div className="ch-gh">
                 Changes <span className="faint">{unstaged.length}</span>
-                <button className="link" disabled={busy} onClick={() => run("git.stage", unstaged.map((f) => f.path))}>
+                <button className="link" disabled={busy} onClick={() => run("git.stage", status.more ? ["."] : unstaged.map((f) => f.path))}>
                   Stage all
                 </button>
               </div>
               {unstaged.map((f) => row(f, false))}
             </div>
           )}
+          {!!status.more && <div className="wp-empty">+{status.more} more files not listed</div>}
           {sel && (
             <div className="ch-diff tool-out">
               <div className="lbl">

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getAgentDir, initTheme } from "@earendil-works/pi-coding-agent";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ApiError } from "./api.ts";
 import { Policy } from "./guard.ts";
 import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
 import type { HostFeatures, HostOptions } from "./host.ts";
@@ -117,7 +118,7 @@ export class App {
   /** Register (if new) and start a project; returns its record. */
   async openProject(dir: string): Promise<ProjectRecord> {
     const abs = path.resolve(dir);
-    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a folder: ${abs}`);
+    if (!fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) throw new ApiError("bad_request", `not a folder: ${abs}`);
     const id = projectId(abs);
     let rec = this.store.data.projects.find((p) => p.id === id);
     if (!rec) {
@@ -155,7 +156,7 @@ export class App {
     const live = id ? this.hosts.get(id) : undefined;
     if (live) return live;
     const rec = id ? this.store.data.projects.find((p) => p.id === id) : this.projects()[0];
-    if (!rec) return Promise.reject(new Error(id ? `unknown project ${id}` : "no project open"));
+    if (!rec) return Promise.reject(new ApiError("not_found", id ? `unknown project ${id}` : "no project open"));
     return this.hosts.get(rec.id) ?? this.startHost(rec.id, rec.path, { trustProject: (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec.id) });
   }
 
@@ -221,7 +222,7 @@ export class App {
   }
 
   async setApiKey(provider: string, key: string) {
-    if (!this.modelRuntime.getProvider(provider)) throw new Error(`unknown provider ${provider}`);
+    if (!this.modelRuntime.getProvider(provider)) throw new ApiError("not_found", `unknown provider ${provider}`);
     await this.modelRuntime.login(provider, "api_key", {
       prompt: async (p: any) => (p.type === "secret" ? key : p.type === "select" ? p.options?.[0]?.id ?? "" : ""),
       notify: () => {},

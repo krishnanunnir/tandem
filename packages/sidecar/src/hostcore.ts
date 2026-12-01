@@ -315,7 +315,19 @@ export class HostCore {
 
 // ---------------------------------------------------------------- pi tool operations
 
-const SECRET_ENV = /(api[_-]?key|token|secret|password|passwd|credential|private[_-]?key|session[_-]?key)/i;
+// Keep in step with `secret_env` in crates/host-core/src/exec.rs.
+const SECRET_ENV = /api[_-]?key|token|secret|password|passwd|credential|private[_-]?key|session[_-]?key|(^|_)(key|pwd|pass|pat|auth|dsn)(_|$)/i;
+const SECRET_URL = /^[a-z][a-z0-9+.-]*:\/\/[^/@\s:]*:[^/@\s]+@/i; // a password in a URL: postgres://u:p@h
+
+/** Does this variable look like a secret, by name or by a password in a URL value? */
+export function secretEnv(name: string, value = ""): boolean {
+  return name !== "SSH_AUTH_SOCK" && (SECRET_ENV.test(name) || SECRET_URL.test(value));
+}
+
+/** The environment without secret-looking variables, for commands the app runs outside the core (agent hooks). */
+export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k, v]) => !secretEnv(k, v)));
+}
 
 /**
  * pi hands bash the full environment it wants the command to see. Send only what differs from
@@ -326,7 +338,7 @@ export function envDelta(env: NodeJS.ProcessEnv | undefined): Record<string, str
   const out: Record<string, string | null> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined || process.env[k] === v) continue;
-    if (SECRET_ENV.test(k)) continue;
+    if (secretEnv(k, v)) continue;
     out[k] = v;
   }
   for (const k of Object.keys(process.env)) if (!(k in env)) out[k] = null;

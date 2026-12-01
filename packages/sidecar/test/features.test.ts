@@ -731,7 +731,9 @@ test("auto-archive: sessions idle longer than the setting are archived, except p
     await c("settings.set", { key: "autoArchiveDays", value: 30 });
     const f = await flags();
     assert.deepEqual([f[stale], f[pinned], f[fresh]], [true, false, false]);
-    await c("session.flags", { path: stale, archived: false });
+    // The Archived pane asks for archived sessions only (#20).
+    assert.deepEqual((await c("sessions.list", { archived: true })).map((s: any) => s.path), [stale]);
+    assert.deepEqual(await c("session.flags", { path: stale, archived: false, listArchived: true }), []);
     assert.equal((await flags())[stale], false, "a session the user unarchived stays out for another full period");
   } finally {
     await a.dispose();
@@ -814,7 +816,8 @@ test("side session: a saved session opens in a host of its own while the project
     await app3.openProject(dir);
     const h = await app3.host();
     const say = (host: any, text: string) => new Promise<void>((resolve) => { const off = host.subscribe((e: any) => e.t === "idle" && (off(), resolve())); host.prompt(text); });
-    faux.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second"), fauxAssistantMessage("side reply")]);
+    // Each new session's first reply is followed by its naming call.
+    faux.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("Session A"), fauxAssistantMessage("second"), fauxAssistantMessage("Session B"), fauxAssistantMessage("side reply")]);
     await say(h, "session A");
     const a = (await call3("state")).sessionFile;
     await call3("session.new");
@@ -840,5 +843,60 @@ test("side session: a saved session opens in a host of its own while the project
     assert.deepEqual(await call3("children.list"), []);
   } finally {
     await app3.dispose();
+  }
+});
+
+test("api validation: symlinked folders, thinking levels, blank keys, project paths, error codes", async () => {
+  const dir = path.join(proj, "links");
+  fs.mkdirSync(path.join(dir, "sub"), { recursive: true });
+  fs.symlinkSync("sub", path.join(dir, "sublink"));
+  fs.symlinkSync("missing", path.join(dir, "broken"));
+  try {
+    const list = await call("files.list", { dir: "links" });
+    assert.deepEqual(Object.fromEntries(list.map((e: any) => [e.name, e.dir])), { sub: true, sublink: true, broken: false });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  const before = (await call("state")).thinking;
+  await assert.rejects(call("thinking.set", { level: "ultra-mega" }), /unsupported thinking level/);
+  assert.equal((await call("state")).thinking, before);
+  await call("thinking.set", { level: "off" });
+  await assert.rejects(call("providers.setKey", { provider: "test", key: "   " }), /key required/);
+  await assert.rejects(call("projects.open", { path: "" }), /must be absolute/);
+  await assert.rejects(call("projects.open", { path: "proj" }), /must be absolute/);
+  await assert.rejects(call("state", { projectId: "nope" }), (e: any) => e.code === "not_found");
+  await assert.rejects(call("session.open", { path: "/nope.jsonl" }), (e: any) => e.code === "not_found");
+});
+
+test("agent hooks run with secret-looking variables removed (#13)", async () => {
+  const { runHooks } = await import("../src/features/agent-hooks.ts");
+  const out = path.join(proj, "hook-env.txt");
+  process.env.FAKE_SECRET_TOKEN = "leak";
+  process.env.DATABASE_URL = "postgres://u:hunter2@db/app";
+  try {
+    await runHooks({ PreToolUse: [{ hooks: [{ command: `env > ${JSON.stringify(out)}` }] }] }, "PreToolUse", "bash", {}, proj);
+    const env = fs.readFileSync(out, "utf8");
+    assert.doesNotMatch(env, /FAKE_SECRET_TOKEN|hunter2/);
+    assert.match(env, /CLAUDE_PROJECT_DIR=/);
+  } finally {
+    delete process.env.FAKE_SECRET_TOKEN;
+    delete process.env.DATABASE_URL;
+    fs.rmSync(out, { force: true });
+  }
+});
+
+test("git.status caps the list and counts lines for only a few untracked files (#18)", async () => {
+  const { gitStatus } = await import("../src/features/workspace.ts");
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "harness-many-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    fs.mkdirSync(path.join(repo, "gen"));
+    for (let i = 0; i < 1500; i++) fs.writeFileSync(path.join(repo, "gen", `f${i}.txt`), "a\nb\n");
+    const st = await gitStatus(repo);
+    assert.equal(st.files.length, 1000);
+    assert.equal(st.more, 500);
+    assert.equal(st.files.filter((f: any) => f.added).length, 200);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });

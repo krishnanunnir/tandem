@@ -24,7 +24,7 @@ import { Guard, PLAN_PROMPT } from "./guard.ts";
 import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
-import { samePath } from "./api.ts";
+import { ApiError, samePath } from "./api.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
@@ -130,12 +130,10 @@ function textOf(content: unknown): string {
 }
 
 /** Unnamed sessions get a short model-written name once their context passes this many tokens. */
-export const AUTO_NAME_TOKENS = 70_000;
-
-/** A model reply as a sidebar title: first line, no "Title:", quotes, markdown or trailing period, at most 60 characters. */
+/** A model reply as a sidebar title: first line, no "Title:", quotes, markdown or trailing period, at most 4 words and 60 characters. */
 export function cleanTitle(raw: string): string {
   const line = (raw.trim().split("\n")[0] ?? "").replace(/^\s*title:\s*/i, "").replace(/^["'`*#\s]+|["'`*.\s]+$/g, "");
-  return line.slice(0, 60).trim();
+  return line.split(/\s+/).slice(0, 4).join(" ").slice(0, 60).trim();
 }
 
 function slimDetails(details: any): any {
@@ -194,7 +192,7 @@ export function wireMessage(m: any): Record<string, unknown> | undefined {
 
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: 3000, maxBuffer: 4 << 20 }, (err, out) => resolve(err ? "" : out.trim()));
+    execFile("git", args, { cwd, timeout: 3000, maxBuffer: 64 << 20 }, (err, out) => resolve(err ? "" : out.trim()));
   });
 }
 
@@ -428,6 +426,7 @@ export class Host {
         break;
       }
       case "tool_execution_end":
+        this.fileList = null; // the tool may have added or removed files
         this.emit({
           t: "tool_end",
           id: ev.toolCallId,
@@ -584,7 +583,7 @@ export class Host {
 
   async openSession(file: string) {
     const known = this.sessionFile(file);
-    if (!known) throw new Error("unknown session");
+    if (!known) throw new ApiError("not_found", "unknown session");
     this.guard.cancelAll();
     await this.runtime.switchSession(known);
     this.guard.clearSession();
@@ -603,17 +602,11 @@ export class Host {
     return r?.selectedText ?? r?.editorText ?? "";
   }
 
-  /** Name an unnamed session from what the user asked, once its context passes AUTO_NAME_TOKENS. A name the user set always wins. */
+  /** Name an unnamed session from what the user asked, after its first reply. A name the user set always wins. */
   private async autoName() {
     const s = this.session;
-    if (this.autoNamed || s.sessionName || !s.model) return;
-    let tokens: number | null | undefined;
-    try {
-      tokens = s.getContextUsage()?.tokens;
-    } catch {
-      return;
-    }
-    if (!tokens || tokens < AUTO_NAME_TOKENS) return;
+    // Wait for a turn that got a reply, so a failed first turn (no auth, aborted) does not use up the one try.
+    if (this.autoNamed || s.sessionName || !s.model || !s.messages.some((m: any) => m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted")) return;
     this.autoNamed = true;
     const asked = s.messages.filter((m: any) => m.role === "user").map((m: any) => textOf(m.content).slice(0, 1500)).filter(Boolean);
     const digest = [...new Set([...asked.slice(0, 3), ...asked.slice(-3)])].join("\n---\n");
@@ -623,7 +616,7 @@ export class Host {
       const stream: any = await s.agent.streamFunction(
         s.model,
         {
-          systemPrompt: "You name coding sessions. Reply with only a title of 3 to 6 words, in sentence case, saying what the work is about. No quotes, no trailing period.",
+          systemPrompt: "You name coding sessions. Reply with only a title of 3 to 4 words, in sentence case, saying what the work is about. No quotes, no trailing period.",
           messages: [{ role: "user", content: `What the user asked in this session:\n\n${digest}`, timestamp: Date.now() }],
         } as any,
         { sessionId: randomUUID(), maxTokens: 300, cacheRetention: "none" } as any,
@@ -650,7 +643,7 @@ export class Host {
 
   async setModel(provider: string, id: string) {
     const model = this.modelRuntime.getModel(provider, id);
-    if (!model) throw new Error(`unknown model ${provider}/${id}`);
+    if (!model) throw new ApiError("not_found", `unknown model ${provider}/${id}`);
     await this.session.setModel(model as any);
     this.emit({ t: "state", state: this.state() });
   }
@@ -747,10 +740,13 @@ export class Host {
   /**
    * Parsed infos for `want` only. pi's SessionManager.list parses a whole directory, so hand it just the files that
    * changed since they were cached, through a temporary directory of symlinks.
+   * The cache keeps infos without `allMessagesText` (a session's whole text); `withText` re-reads it for `want`
+   * and holds it only for this call, so searching never keeps every session's text in memory.
    */
-  private async sessionInfos(all: SessionFiles, want: string[]): Promise<any[]> {
+  private async sessionInfos(all: SessionFiles, want: string[], withText = false): Promise<any[]> {
     const { dir, key } = all;
-    const stale = want.filter((f) => this.sessionCache.get(f)?.key !== key.get(f));
+    const texts = new Map<string, string>();
+    const stale = withText ? want : want.filter((f) => this.sessionCache.get(f)?.key !== key.get(f));
     if (stale.length) {
       let infos: any[];
       if (stale.length > key.size / 2) infos = await SessionManager.list(this.cwd, dir);
@@ -763,9 +759,16 @@ export class Host {
           fs.rmSync(tmp, { recursive: true, force: true });
         }
       }
-      for (const i of infos) if (key.has(i.path)) this.sessionCache.set(i.path, { key: key.get(i.path)!, info: i });
+      for (const { allMessagesText, ...info } of infos) {
+        if (!key.has(info.path)) continue;
+        this.sessionCache.set(info.path, { key: key.get(info.path)!, info });
+        if (withText) texts.set(info.path, allMessagesText ?? "");
+      }
     }
-    return want.map((f) => this.sessionCache.get(f)?.info).filter(Boolean);
+    return want.map((f) => {
+      const info = this.sessionCache.get(f)?.info;
+      return info && withText ? { ...info, allMessagesText: texts.get(f) } : info;
+    }).filter(Boolean);
   }
 
   /** Whether `file` is the open session; the basename check skips resolving paths for every other file. */
@@ -792,22 +795,25 @@ export class Host {
    * - A query: matches among the newest `limit` files only; a bigger `limit` searches further back.
    * `more` says older files were left out.
    */
-  async listSessionsPage(query = "", limit = Infinity): Promise<{ sessions: any[]; more: boolean }> {
+  async listSessionsPage(query = "", limit = Infinity, archivedOnly = false): Promise<{ sessions: any[]; more: boolean }> {
     const store = this.opts.store;
     const all = this.sessionFiles();
     if (!all) return { sessions: [], more: false };
     // File mtimes are enough to find idle sessions, so auto-archive covers every session without parsing any.
     if (store) this.autoArchive(all.files.map((f) => ({ path: f, modified: all.mtime.get(f) })), store);
     const q = query.trim().toLowerCase();
-    const more = all.files.length > limit;
-    const want = q
+    const more = !archivedOnly && all.files.length > limit;
+    // Archived sessions come from the store's flags, so the Archived pane parses only those.
+    const want = archivedOnly
+      ? all.files.filter((f) => store?.sessionFlags(f).archived)
+      : q
       ? all.files.slice(0, limit)
       : all.files.filter((f, i) => {
           if (i < limit || this.isOpen(f)) return true;
           const fl: any = store?.sessionFlags(f) ?? {};
           return (fl.pinned || fl.section) && !fl.archived;
         });
-    let list = await this.sessionInfos(all, want);
+    let list = await this.sessionInfos(all, want, !!q);
     // Search results leave out what the sidebar hides (empty sessions, subagent runs), so a page is all real rows.
     if (q)
       list = list.filter(
@@ -855,9 +861,18 @@ export class Host {
   }
 
   /** Files for @-mentions: git-tracked when possible, else a bounded walk. */
+  /** The project's file list for @-mentions, shared by every keystroke for a few seconds or until a tool call ends. */
+  private fileList: { at: number; list: Promise<string[]> } | null = null;
+
   async files(query: string, limit = 50): Promise<string[]> {
-    let all = (await git(this.cwd, ["ls-files", "--cached", "--others", "--exclude-standard"])).split("\n").filter(Boolean);
-    if (!all.length) all = walk(this.cwd, 5000);
+    if (!this.fileList || Date.now() - this.fileList.at > FILE_LIST_TTL) {
+      const list = git(this.cwd, ["ls-files", "--cached", "--others", "--exclude-standard"]).then((out) => {
+        const files = out.split("\n").filter(Boolean);
+        return files.length ? files : walk(this.cwd, 50_000);
+      });
+      this.fileList = { at: Date.now(), list };
+    }
+    const all = await this.fileList.list;
     const q = query.toLowerCase();
     if (!q) return all.slice(0, limit);
     const scored: [number, string][] = [];
@@ -891,6 +906,8 @@ export function cleanImages(raw?: unknown[]) {
   }
   return out.length ? out : undefined;
 }
+
+const FILE_LIST_TTL = 5000;
 
 function fuzzy(s: string, q: string) {
   let i = 0;

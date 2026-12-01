@@ -322,11 +322,16 @@ export class ProjectStore {
     });
   }
 
-  async load() {
-    this.stale = false;
-    const snap = await call<Snapshot>("snapshot", { projectId: this.id });
-    this.loadSnapshot(snap);
-    this.flush();
+  private loading: Promise<void> | null = null;
+
+  /** Callers at the same moment (hello's resync and setProjects' activate on connect) share one snapshot fetch. */
+  load(): Promise<void> {
+    return (this.loading ??= (async () => {
+      this.stale = false;
+      const snap = await call<Snapshot>("snapshot", { projectId: this.id });
+      this.loadSnapshot(snap);
+      this.flush();
+    })().finally(() => (this.loading = null)));
   }
 
   // ------------------------------------------------------------ events

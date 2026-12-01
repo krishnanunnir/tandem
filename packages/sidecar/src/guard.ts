@@ -73,24 +73,39 @@ const SENSITIVE = [
   /(^|\/)\.npmrc$/i,
   /(^|\/)\.pypirc$/i,
   /(^|\/)\.netrc$/i,
+  /(^|\/)\.git-credentials$/i,
+  /(^|\/)\.aws\/(credentials|config)$/i,
+  /(^|\/)\.docker\/config\.json$/i,
+  /(^|\/)\.kube\/config$/i,
+  // Files that make the app run code: agent hooks, settings hooks, skills, pi extensions, MCP servers.
+  /(^|\/)\.claude\/(agents|skills|commands|hooks)(\/|$)/i,
+  /(^|\/)\.claude\/settings[^/]*\.json$/i,
+  /(^|\/)\.pi(\/|$)/i,
+  /(^|\/)\.mcp\.json$/i,
 ];
 
+// Each part runs to the next command separator, so a flag from a later command never counts.
 const DANGEROUS_BASH: [RegExp, string][] = [
-  [/\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b/i, "recursive force delete"],
   [/\bsudo\b|\bdoas\b/, "runs as root"],
   [/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh|python3?|node)\b/, "pipes a download into a shell"],
-  [/\bgit\s+push\b[^\n]*(--force|-f\b)/, "force push"],
-  [/\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f)/, "discards local changes"],
-  [/\bmkfs\b|\bdd\s+if=|>\s*\/dev\/sd/, "writes to a disk device"],
-  [/\bchmod\s+(-R\s+)?777\b/, "makes files world-writable"],
+  [/<\(\s*(curl|wget)\b|\b(sh|bash|zsh)\s+-c\s+["']?\$\(\s*(curl|wget)\b/, "runs a downloaded script"],
+  [/\bgit\s+push\b[^\n;&|]*(--force|-f\b|\s\+[^\s+])/, "force push"],
+  [/\bgit\s+(reset\b[^\n;&|]*--hard|clean\b[^\n;&|]*\s(-[a-z]*f|--force\b))/, "discards local changes"],
+  [/\bmkfs\b|\bdd\b[^\n;&|]*\s(if|of)=|>\s*\/dev\/(sd|disk|nvme)/, "writes to a disk device"],
+  [/\bchmod\b[^\n;&|]*(\s[0-7]?[0-7][0-7][2367](\s|$)|[\s,][ugoa]*[ao][ugoa]*[+=][rwxXst]*w)/, "makes files world-writable"],
+  [/\bfind\b[^\n;&|]*\s-delete\b/, "deletes found files"],
   [/:\(\)\s*\{\s*:\|:&\s*\};:/, "fork bomb"],
 ];
+// rm flags in any order and spelling: -rf, -r -f, -R --force, --recursive --force.
+const RM_RECURSIVE = /\brm\b[^;&|\n]*\s(-[a-z]*r|--recursive\b)/i;
+const RM_FORCE = /\brm\b[^;&|\n]*\s(-[a-z]*f|--force\b)/i;
 
 const PATH_KEYS = ["path", "file", "file_path", "dir", "directory", "cwd"];
 
 /** Resolve a path the way the tool will, following symlinks of existing parents. */
 export function realResolve(cwd: string, p: string): string {
-  const expanded = p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
+  // Only `~` alone or `~/…` means home, as in a shell; `~notes.txt` is a file in cwd.
+  const expanded = p.replace(/^~(?=[\/\\]|$)/, os.homedir());
   let abs = path.resolve(cwd, expanded);
   // Walk up to the first existing ancestor and resolve symlinks there.
   let probe = abs;
@@ -149,29 +164,48 @@ export const READ_ONLY_BASH = "read-only command";
 export function readOnlyBash(command: string, cwd: string, root: string): boolean {
   // Harmless redirects; any other redirect, substitution or heredoc could write or run something.
   const c = command.replace(/\s[12]?>\s*\/dev\/null/g, " ").replace(/\s2>&1/g, " ");
-  if (!c.trim() || /[`<>]|\$\(|\n/.test(c)) return false;
+  // Control characters (a \r inside a word), and a lone `&` (background: what follows is a second command).
+  if (!c.trim() || /[`<>\x00-\x08\x0a-\x1f\x7f]|\$\(/.test(c) || /&/.test(c.replace(/&&/g, ""))) return false;
   let dir = cwd; // follows `cd`, so later relative paths resolve where the shell would
   for (const part of c.split(/&&|\|\||;|\|/)) {
     const words = part.trim().split(/\s+/).filter(Boolean);
     if (!words.length || /=/.test(words[0])) return false; // empty part or VAR=x prefix
+    // $VAR, ${…} and {a,b} expand to anything (cat $HOME/.ssh/id_rsa, cat {/etc/passwd,a}); fine only inside single quotes.
+    if (words.some((w) => /[${}]/.test(w) && !/^'[^']*'$/.test(w))) return false;
+    // A glob starting with `.` can match `..` in older shells.
+    if (words.some((w) => /(^|\/)\.[*?[]/.test(w))) return false;
     const [cmd, ...args] = words;
+    const insidePath = (p: string) => {
+      if (/^~[^/]/.test(p)) return false; // the shell expands ~user to that user's home
+      if (p === "/dev/null" || !/^(\/|~|\.\.)|\/\.\.(\/|$)/.test(p)) return true;
+      return isInside(root, realResolve(dir, p));
+    };
     const inside = (a: string) => {
       const p = a.replace(/^["']|["']$/g, "");
-      if (p === "/dev/null" || !/^(\/|~|\.\.)|\/\.\.(\/|$)/.test(p)) return true;
-      return isInside(root, realResolve(dir, p.replace(/^~(?=\/|$)/, os.homedir())));
+      // Option values are paths too: --file=/etc/passwd, -f/etc/passwd.
+      const value = p.match(/^--?[^=]*=(.*)$/)?.[1] ?? p.match(/^-[A-Za-z]+([/~.].*)$/)?.[1];
+      return insidePath(p) && (value === undefined || insidePath(value));
     };
     if (cmd === "cd") {
-      if (args.length !== 1 || !inside(args[0])) return false;
-      dir = realResolve(dir, args[0].replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, os.homedir()));
+      if (args.length !== 1 || args[0] === "-" || !inside(args[0])) return false;
+      dir = realResolve(dir, args[0].replace(/^["']|["']$/g, ""));
       continue;
     }
     if (!READ_ONLY_CMDS.has(cmd) || !args.every(inside)) return false;
-    if (cmd === "find" && args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint|fprintf|fls)$/.test(a))) return false;
-    if (cmd === "rg" && args.some((a) => /^--(pre|search-zip)/.test(a))) return false;
-    if (cmd === "sort" && args.some((a) => /^(-o|--output)/.test(a))) return false;
+    const opts = args.filter((a) => a.startsWith("-"));
+    const operands = args.filter((a) => !a.startsWith("-"));
+    if (cmd === "find" && args.some((a) => /^-(exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)$/.test(a))) return false;
+    if (cmd === "rg" && args.some((a) => /^--(pre|search-zip|hostname-bin)/.test(a))) return false;
+    // sort: -o/--output writes, --compress-program runs a program, -T picks a temp folder.
+    if (cmd === "sort" && opts.some((a) => /^(--output|--compress-program|--temporary-directory|--random-source)|^-[^-]*[oT]/.test(a))) return false;
+    if (cmd === "uniq" && operands.length > 1) return false; // the second operand is an output file
+    if (cmd === "tree" && opts.some((a) => /^(-[^-]*[oR]|--output)/.test(a))) return false; // -o writes, -R with -H writes pages
+    if (cmd === "date" && (opts.some((a) => /^(-[ujnR]*s|--set)/.test(a)) || operands.some((a) => !a.startsWith("+")))) return false; // sets the clock
+    if (cmd === "file" && opts.some((a) => /^(-[^-]*C|--compile)/.test(a))) return false; // writes a .mgc file
+    if (cmd === "jq" && args.some((a) => /\benv\b|\$ENV|\$__loc__|input_filename/.test(a))) return false; // reads the environment
     if (cmd === "git") {
       const sub = args[0];
-      if (!sub || !READ_ONLY_GIT.has(sub) || args.some((a) => /^--(output|ext-diff|exec)/.test(a))) return false;
+      if (!sub || !READ_ONLY_GIT.has(sub) || args.some((a) => /^(--output|--ext-diff|--exec|--open-files-in-pager|-O)/.test(a))) return false;
       // branch / remote / tag change things when given names; only their listing forms are read-only.
       if (["branch", "remote", "tag"].includes(sub) && args.slice(1).some((a) => !/^(-a|-r|-v|-vv|-l|--list|--all|--show-current|--verbose|--remotes)$/.test(a))) return false;
     }
@@ -180,7 +214,21 @@ export function readOnlyBash(command: string, cwd: string, root: string): boolea
 }
 
 export function bashWarning(command: string): string | undefined {
+  if (command.split(/[;&|\n]/).some((part) => RM_RECURSIVE.test(part) && RM_FORCE.test(part))) return "recursive force delete";
   for (const [rx, why] of DANGEROUS_BASH) if (rx.test(command)) return why;
+  return undefined;
+}
+
+/** The first word of a command that names a path outside the project (absolute, `~`, `$HOME`, `..`), if any. */
+export function bashOutsidePath(command: string, cwd: string, root: string): string | undefined {
+  for (const w of command.split(/[\s;&|()<>]+/)) {
+    const word = w.replace(/^["']+|["']+$/g, "").replace(/^[^=]*=(?=[\/~$.])/, ""); // --opt=/path
+    const p = word.replace(/^(\$HOME|\$\{HOME\})(?=\/|$)/, "~");
+    if (/^~[^/]/.test(p)) return p; // ~user: another user's home
+    if (!p || p === "/dev/null" || !/^(\/|~(\/|$)|\.\.(\/|$))|\/\.\.(\/|$)/.test(p)) continue;
+    const abs = realResolve(cwd, p);
+    if (!isInside(root, abs)) return abs;
+  }
   return undefined;
 }
 
@@ -360,10 +408,12 @@ export class Guard {
       if (mode === "plan") return { action: "deny", reason: PLAN_REFUSAL };
       const warning = bashWarning(command);
       const prefix = bashPrefix(command);
-      if (!warning && prefix && this.hasRule(`bash:${prefix}`)) return { action: "allow", reason: `\`${prefix}\` allowed` };
+      // A saved prefix rule never covers paths outside the project (`rm` allowed is not `rm ~/x` allowed).
+      const outsidePath = bashOutsidePath(command, this.cwd, this.root);
+      if (!warning && !outsidePath && prefix && this.hasRule(`bash:${prefix}`)) return { action: "allow", reason: `\`${prefix}\` allowed` };
       return {
         action: "ask",
-        reason: "Runs a shell command",
+        reason: outsidePath ? `Runs a shell command outside the project: ${outsidePath}` : "Runs a shell command",
         warning,
         rule: !warning && prefix ? { key: `bash:${prefix}`, label: `\`${prefix}\` commands` } : undefined,
       };

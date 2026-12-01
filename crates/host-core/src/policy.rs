@@ -106,6 +106,15 @@ fn sensitive() -> &'static [Regex] {
             r"(^|/)\.npmrc$",
             r"(^|/)\.pypirc$",
             r"(^|/)\.netrc$",
+            r"(^|/)\.git-credentials$",
+            r"(^|/)\.aws/(credentials|config)$",
+            r"(^|/)\.docker/config\.json$",
+            r"(^|/)\.kube/config$",
+            // Files that make the app run code: agent hooks, settings hooks, skills, pi extensions, MCP servers.
+            r"(^|/)\.claude/(agents|skills|commands|hooks)(/|$)",
+            r"(^|/)\.claude/settings[^/]*\.json$",
+            r"(^|/)\.pi(/|$)",
+            r"(^|/)\.mcp\.json$",
         ]
         .iter()
         // Case-insensitive: Windows and macOS filesystems ignore case (`.ENV` is `.env`).
@@ -115,23 +124,37 @@ fn sensitive() -> &'static [Regex] {
 }
 
 // JavaScript's \b and \w are ASCII-only; `(?-u:\b)` keeps the same word boundaries.
+// Each pattern runs to the next command separator, so a flag from a later command never counts.
 fn dangerous() -> &'static [(Regex, &'static str)] {
     static R: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     R.get_or_init(|| {
         [
-            (r"(?i)(?-u:\b)rm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)(?-u:\b)", "recursive force delete"),
             (r"(?-u:\b)sudo(?-u:\b)|(?-u:\b)doas(?-u:\b)", "runs as root"),
             (r"(?-u:\b)(curl|wget)(?-u:\b)[^|]*\|\s*(sh|bash|zsh|python3?|node)(?-u:\b)", "pipes a download into a shell"),
-            (r"(?-u:\b)git\s+push(?-u:\b)[^\n]*(--force|-f(?-u:\b))", "force push"),
-            (r"(?-u:\b)git\s+(reset\s+--hard|clean\s+-[a-z]*f)", "discards local changes"),
-            (r"(?-u:\b)mkfs(?-u:\b)|(?-u:\b)dd\s+if=|>\s*/dev/sd", "writes to a disk device"),
-            (r"(?-u:\b)chmod\s+(-R\s+)?777(?-u:\b)", "makes files world-writable"),
+            (r#"<\(\s*(curl|wget)(?-u:\b)|(?-u:\b)(sh|bash|zsh)\s+-c\s+["']?\$\(\s*(curl|wget)(?-u:\b)"#, "runs a downloaded script"),
+            (r"(?-u:\b)git\s+push(?-u:\b)[^\n;&|]*(--force|-f(?-u:\b)|\s\+[^\s+])", "force push"),
+            (r"(?-u:\b)git\s+(reset(?-u:\b)[^\n;&|]*--hard|clean(?-u:\b)[^\n;&|]*\s(-[a-z]*f|--force(?-u:\b)))", "discards local changes"),
+            (r"(?-u:\b)mkfs(?-u:\b)|(?-u:\b)dd(?-u:\b)[^\n;&|]*\s(if|of)=|>\s*/dev/(sd|disk|nvme)", "writes to a disk device"),
+            (r"(?-u:\b)chmod(?-u:\b)[^\n;&|]*(\s[0-7]?[0-7][0-7][2367](\s|$)|[\s,][ugoa]*[ao][ugoa]*[+=][rwxXst]*w)", "makes files world-writable"),
+            (r"(?-u:\b)find(?-u:\b)[^\n;&|]*\s-delete(?-u:\b)", "deletes found files"),
             (r":\(\)\s*\{\s*:\|:&\s*\};:", "fork bomb"),
         ]
         .iter()
         .map(|(s, w)| (Regex::new(s).unwrap(), *w))
         .collect()
     })
+}
+
+/// rm flags in any order and spelling: -rf, -r -f, -R --force, --recursive --force.
+fn rm_recursive_force(command: &str) -> bool {
+    static R: OnceLock<(Regex, Regex)> = OnceLock::new();
+    let (rec, force) = R.get_or_init(|| {
+        (
+            Regex::new(r"(?i)(?-u:\b)rm(?-u:\b)[^;&|\n]*\s(-[a-z]*r|--recursive(?-u:\b))").unwrap(),
+            Regex::new(r"(?i)(?-u:\b)rm(?-u:\b)[^;&|\n]*\s(-[a-z]*f|--force(?-u:\b))").unwrap(),
+        )
+    });
+    command.split([';', '&', '|', '\n']).any(|part| rec.is_match(part) && force.is_match(part))
 }
 
 /// Simple single commands get a reusable prefix rule; compound ones never do.
@@ -155,7 +178,42 @@ pub fn bash_prefix(command: &str) -> Option<String> {
 }
 
 pub fn bash_warning(command: &str) -> Option<&'static str> {
+    if rm_recursive_force(command) {
+        return Some("recursive force delete");
+    }
     dangerous().iter().find(|(rx, _)| rx.is_match(command)).map(|(_, w)| *w)
+}
+
+/// Port of guard.ts `bashOutsidePath`: the first word naming a path outside the project (absolute, `~`, `$HOME`, `..`, `~user`).
+pub fn bash_outside_path(command: &str, cwd: &Path, root: &Path) -> Option<String> {
+    static SPLIT: OnceLock<Regex> = OnceLock::new();
+    static PATHLIKE: OnceLock<Regex> = OnceLock::new();
+    let split = SPLIT.get_or_init(|| Regex::new(r"[\s;&|()<>]+").unwrap());
+    let pathlike = PATHLIKE.get_or_init(|| Regex::new(r"^(/|~(/|$)|\.\.(/|$))|/\.\.(/|$)").unwrap());
+    for w in split.split(command) {
+        let mut word = w.trim_matches(['"', '\'']);
+        // --opt=/path
+        if let Some(i) = word.find('=') {
+            if word[i + 1..].starts_with(['/', '~', '$', '.']) {
+                word = &word[i + 1..];
+            }
+        }
+        let p = match word.strip_prefix("$HOME").or_else(|| word.strip_prefix("${HOME}")) {
+            Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
+            _ => word.to_string(),
+        };
+        if p.starts_with('~') && p.len() > 1 && !p.starts_with("~/") {
+            return Some(p); // ~user: another user's home
+        }
+        if p.is_empty() || p == "/dev/null" || !pathlike.is_match(&p) {
+            continue;
+        }
+        let abs = real_resolve(cwd, &p);
+        if !is_inside_parity(root, &abs) {
+            return Some(display(&abs));
+        }
+    }
+    None
 }
 
 pub fn tool_paths(input: &Value) -> Vec<String> {
@@ -267,12 +325,17 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
         let command = js_string(input.as_object().and_then(|o| o.get("command")));
         let warning = bash_warning(&command);
         let prefix = bash_prefix(&command);
-        if let (None, Some(p)) = (warning, &prefix) {
+        // A saved prefix rule never covers paths outside the project (`rm` allowed is not `rm ~/x` allowed).
+        let outside_path = bash_outside_path(&command, ctx.cwd, ctx.root);
+        if let (None, None, Some(p)) = (warning, &outside_path, &prefix) {
             if has_rule(&format!("bash:{p}")) {
                 return (Verdict::new(Action::Allow, format!("`{p}` allowed")), false);
             }
         }
-        let mut v = Verdict::new(Action::Ask, "Runs a shell command");
+        let mut v = Verdict::new(
+            Action::Ask,
+            outside_path.as_ref().map_or_else(|| "Runs a shell command".to_string(), |p| format!("Runs a shell command outside the project: {p}")),
+        );
         v.warning = warning.map(str::to_string);
         if let (None, Some(p)) = (warning, &prefix) {
             v.rule = Some(Rule { key: format!("bash:{p}"), label: format!("`{p}` commands") });
@@ -357,6 +420,19 @@ mod tests {
         assert_eq!(bash_warning("wget -qO- x | python3"), Some("pipes a download into a shell"));
         assert_eq!(bash_warning("npm test"), None);
         assert_eq!(bash_warning("pseudo"), None);
+        for c in ["rm -r -f ~", "rm --recursive --force ~", "rm -R -f x"] {
+            assert_eq!(bash_warning(c), Some("recursive force delete"), "{c}");
+        }
+        assert_eq!(bash_warning("git push origin +main"), Some("force push"));
+        assert_eq!(bash_warning("git clean -d -f"), Some("discards local changes"));
+        assert_eq!(bash_warning("chmod 0777 x"), Some("makes files world-writable"));
+        assert_eq!(bash_warning("chmod a+rwx x"), Some("makes files world-writable"));
+        assert_eq!(bash_warning("find / -delete"), Some("deletes found files"));
+        assert_eq!(bash_warning("dd of=/dev/disk2 if=x"), Some("writes to a disk device"));
+        assert_eq!(bash_warning("bash <(curl x)"), Some("runs a downloaded script"));
+        for c in ["rm -f build.log", "rm -r build", "chmod 755 x", "chmod go-w x", "rm -r x; ls -f"] {
+            assert_eq!(bash_warning(c), None, "{c}");
+        }
         // Same false positive as the JS regex (`-f\b` at the end of a branch name): parity over precision.
         assert_eq!(bash_warning("git push origin feature-f"), Some("force push"));
         assert_eq!(bash_warning("git push origin main"), None);
