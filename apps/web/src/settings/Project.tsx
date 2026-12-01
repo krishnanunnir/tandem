@@ -43,9 +43,7 @@ export function ProjectPane({ view }: { view: ProjectView }) {
         />
       </div>
       <h3>Worktrees</h3>
-      {wts.unavailable ? (
-        <p className="muted">Worktrees aren't available in this backend.</p>
-      ) : wts.error ? (
+      {wts.error ? (
         <p className="muted">{/not a git/i.test(wts.error) ? "This folder isn't a git repository." : wts.error}</p>
       ) : (
         <>

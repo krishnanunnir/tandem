@@ -447,8 +447,6 @@ export class Guard {
       const local = this.evaluate(toolName, input, mode);
       if (local.action === "allow" && local.reason === READ_ONLY_BASH) v = local;
     }
-    // A core built before DELEGATION_TOOLS (or Skill) asks for them; the local policy (with the user's overrides) decides instead.
-    if (this.core && (DELEGATION_TOOLS.has(toolName) || toolName === "Skill") && v.action === "ask") v = this.evaluate(toolName, input, mode);
     const outside = toolPaths(input).map((p) => realResolve(this.cwd, p)).filter((p) => !isInside(this.root, p));
     if (v.action === "allow") {
       // Read-only access allowed by a folder rule still needs a grant for the sandboxed ops.

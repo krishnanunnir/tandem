@@ -201,6 +201,3 @@ export function Empty({ icon, title, children }: { icon?: string; title: string;
   );
 }
 
-export function Spinner() {
-  return <Icon name="spark" className="spin-spark" />;
-}

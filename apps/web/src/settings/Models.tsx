@@ -3,7 +3,7 @@ import { Icon } from "../icons";
 import { loadModels, refreshState, setModelsCache } from "../actions";
 import { app, toast } from "../store";
 import type { ModelsList, ProviderInfo } from "../types";
-import { call, desktop, isUnavailable } from "../transport";
+import { call, desktop } from "../transport";
 import { copyText, cx } from "../util";
 
 type Flow = { flowId: string; provider: string; url?: string; message?: string; prompt?: { message?: string; type?: string }; done?: boolean; error?: string };
@@ -116,7 +116,7 @@ function ProviderRow({ p, count, onData, flow, setFlow, focus }: { p: ProviderIn
                 const r = await call<{ flowId: string }>("providers.oauthStart", { provider: p.id });
                 setFlow({ flowId: r.flowId, provider: p.id, message: "Starting sign-in…" });
               } catch (e: any) {
-                toast(isUnavailable(e) ? "Sign-in isn't available in this backend" : e.message);
+                toast(e.message);
               }
             }}
           >
@@ -197,7 +197,7 @@ function CustomProvider({ onData }: { onData: (d: ModelsList) => void }) {
       setModels(found);
       toast(found.length ? `Found ${found.length} models` : "No models found");
     } catch (e: any) {
-      toast(isUnavailable(e) ? "Model discovery isn't available in this backend" : e.message);
+      toast(e.message);
     }
     setBusy(false);
   };
@@ -218,7 +218,7 @@ function CustomProvider({ onData }: { onData: (d: ModelsList) => void }) {
       setApiKey("");
       setModels([]);
     } catch (e: any) {
-      toast(isUnavailable(e) ? "Custom providers aren't available in this backend" : e.message);
+      toast(e.message);
     }
     setBusy(false);
   };

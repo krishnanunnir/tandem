@@ -3,7 +3,6 @@ import { Icon } from "../icons";
 import { pcall } from "../actions";
 import { toast } from "../store";
 import type { ProjectView } from "../store";
-import { isUnavailable } from "../transport";
 import { parsePatch } from "../diff";
 import { DiffView } from "../components/Tools";
 import { Empty } from "../components/common";
@@ -42,7 +41,7 @@ export default function Changes({ view }: { view: ProjectView }) {
       setError(null);
     } catch (e: any) {
       setStatus(null);
-      setError(isUnavailable(e) ? "unavailable" : e.message);
+      setError(e.message);
     }
   }, [view.id]);
 
@@ -57,7 +56,7 @@ export default function Changes({ view }: { view: ProjectView }) {
     setPatch(null);
     pcall<{ patch: string }>("git.diff", { path: sel.path, staged: sel.staged })
       .then((r) => !off && setPatch(r?.patch ?? ""))
-      .catch((e) => !off && setPatch(isUnavailable(e) ? "\u0000unavailable" : ""));
+      .catch((e) => !off && setPatch(""));
     return () => {
       off = true;
     };
@@ -74,7 +73,6 @@ export default function Changes({ view }: { view: ProjectView }) {
     setBusy(false);
   };
 
-  if (error === "unavailable") return <Empty icon="git" title="Changes aren't available">This Tandem backend doesn't expose git yet.</Empty>;
   if (error) return <Empty icon="git" title="Not a git repository">{error}</Empty>;
   if (!status) return <div className="wp-empty">Loading…</div>;
 
@@ -119,7 +117,7 @@ export default function Changes({ view }: { view: ProjectView }) {
     );
   };
 
-  const lines = patch && patch !== "\u0000unavailable" ? parsePatch(patch) : [];
+  const lines = patch ? parsePatch(patch) : [];
 
   return (
     <div className="changes">
@@ -175,8 +173,6 @@ export default function Changes({ view }: { view: ProjectView }) {
               </div>
               {patch === null ? (
                 <div className="wp-empty">Loading diff…</div>
-              ) : patch === "\u0000unavailable" ? (
-                <div className="wp-empty">Diffs aren't available in this backend.</div>
               ) : lines.length ? (
                 <DiffView lines={lines} />
               ) : (

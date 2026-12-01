@@ -29,11 +29,11 @@ export const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-/** Strict CSP for the React renderer; the legacy single-file UI needs inline scripts. */
-export function contentSecurityPolicy(allowInlineScripts: boolean) {
+/** Strict CSP for the React renderer. */
+export function contentSecurityPolicy() {
   return [
     "default-src 'self'",
-    `script-src 'self'${allowInlineScripts ? " 'unsafe-inline'" : ""}`,
+    "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data:",

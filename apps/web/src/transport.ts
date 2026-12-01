@@ -52,10 +52,6 @@ export const VERSION = (() => {
 const bridge: HarnessBridge | undefined = typeof window !== "undefined" ? window.harness : undefined;
 export const desktop: DesktopBridge | undefined = bridge?.desktop;
 
-/** Methods the backend reported as unknown; features check this to degrade gracefully. */
-export const unavailable = new Set<string>();
-export const isUnavailable = (err: unknown) => err instanceof CallError && (err.code === "not_found" && /unknown method/i.test(err.message) || err.status === 404 && /unknown method/i.test(err.message));
-
 export async function call<T = any>(method: string, params: object = {}): Promise<T> {
   try {
     if (bridge) return (await bridge.call(method, params)) as T;
@@ -68,9 +64,7 @@ export async function call<T = any>(method: string, params: object = {}): Promis
     if (!r.ok) throw new CallError(data.error || `HTTP ${r.status}`, data.code ?? (r.status === 404 ? "not_found" : undefined), r.status);
     return data.result as T;
   } catch (err: any) {
-    const e = err instanceof CallError ? err : new CallError(String(err?.message ?? err), err?.code);
-    if (isUnavailable(e)) unavailable.add(method);
-    throw e;
+    throw err instanceof CallError ? err : new CallError(String(err?.message ?? err), err?.code);
   }
 }
 

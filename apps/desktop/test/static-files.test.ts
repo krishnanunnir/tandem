@@ -35,6 +35,5 @@ test("blocks traversal, encoded traversal and symlink escapes", () => {
 
 test("index placeholders and CSP", () => {
   assert.equal(renderIndex(path.join(root, "index.html"), "1.2.3"), '<meta name="harness-token" content=""><b>1.2.3</b>');
-  assert.doesNotMatch(contentSecurityPolicy(false), /unsafe-inline'; style|script-src 'self' 'unsafe-inline'/);
-  assert.match(contentSecurityPolicy(true), /script-src 'self' 'unsafe-inline'/);
+  assert.doesNotMatch(contentSecurityPolicy(), /script-src[^;]*unsafe-inline/);
 });

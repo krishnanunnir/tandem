@@ -8,7 +8,6 @@ import { call } from "../transport";
 import { cx } from "../util";
 import { confirmBypass } from "../components/Pickers";
 import { useCall } from "./useCall";
-import { Unavailable } from "./Settings";
 
 const ACTIONS = ["default", "allow", "ask", "deny"] as const;
 const BUILTIN = ["read", "grep", "find", "ls", "edit", "write", "bash"];
@@ -64,42 +63,36 @@ export function PermissionsPane({ view }: { view: ProjectView }) {
         <p className="muted">No saved rules. Choose “don't ask again” on a permission prompt to add one.</p>
       )}
       <h3>Per-tool policy</h3>
-      {policy.unavailable ? (
-        <Unavailable what="Per-tool policy" />
-      ) : (
-        <>
-          <p className="muted" style={{ margin: "0 0 8px" }}>
-            Override what happens for a tool regardless of mode. <b>Default</b> follows the permission mode above.
-          </p>
-          <div className="policy-table">
-            {tools.map((t) => {
-              const cur = policy.data?.tools?.[t] ?? "default";
-              return (
-                <div className="policy-row" key={t}>
-                  <span className="mono">{t}</span>
-                  <div className="seg small">
-                    {ACTIONS.map((a) => (
-                      <button
-                        key={a}
-                        className={cx(cur === a && "on", `p-${a}`)}
-                        onClick={async () => {
-                          try {
-                            policy.setData(await call("policy.set", { tool: t, action: a === "default" ? null : a }));
-                          } catch (e: any) {
-                            toast(e.message);
-                          }
-                        }}
-                      >
-                        {a}
-                      </button>
-                    ))}
-                  </div>
+        <p className="muted" style={{ margin: "0 0 8px" }}>
+          Override what happens for a tool regardless of mode. <b>Default</b> follows the permission mode above.
+        </p>
+        <div className="policy-table">
+          {tools.map((t) => {
+            const cur = policy.data?.tools?.[t] ?? "default";
+            return (
+              <div className="policy-row" key={t}>
+                <span className="mono">{t}</span>
+                <div className="seg small">
+                  {ACTIONS.map((a) => (
+                    <button
+                      key={a}
+                      className={cx(cur === a && "on", `p-${a}`)}
+                      onClick={async () => {
+                        try {
+                          policy.setData(await call("policy.set", { tool: t, action: a === "default" ? null : a }));
+                        } catch (e: any) {
+                          toast(e.message);
+                        }
+                      }}
+                    >
+                      {a}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
-          </div>
-        </>
-      )}
+              </div>
+            );
+          })}
+        </div>
       <h3>Always protected</h3>
       <p className="muted">
         Except in bypass mode, Tandem always asks before touching files outside <code>{st?.cwd ?? "the project"}</code> (including through symlinks) and before writing <code>.git</code>, <code>.env*</code>, SSH keys and credential files — even if a tool is set to <b>allow</b>. Risky shell commands (force deletes, <code>sudo</code>, piping downloads into a shell, force pushes) can never be always-allowed, and compound commands never match a saved rule.

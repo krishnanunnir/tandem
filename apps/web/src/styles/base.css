@@ -185,7 +185,6 @@ svg { flex: none; }
 .sb-search input::placeholder { color: var(--fg-faint); }
 .sb-search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--fg-faint); }
 
-.sb-list { flex: 1; overflow-y: auto; padding: 4px 10px 12px; }
 .sb-group { font-size: 12px; color: var(--fg-faint); padding: 14px 10px 4px; font-weight: 500; letter-spacing: 0.01em; }
 .sb-session {
   display: block; width: 100%; text-align: left;
@@ -546,9 +545,6 @@ svg { flex: none; }
 .pill svg { width: 15px; height: 15px; }
 .pill.on { color: var(--accent); border-color: var(--accent-ring); background: var(--accent-soft); }
 .pill .k { font-size: 11px; color: var(--fg-faint); font-family: var(--mono); }
-.model-chip { font-size: 13px; color: var(--fg-muted); padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; display: inline-flex; align-items: center; gap: 6px; }
-.model-chip .d { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
-.model-chip.off .d { background: var(--red); }
 .send {
   width: 34px; height: 34px; border-radius: 10px; flex: none;
   background: var(--accent); color: var(--accent-fg);

@@ -1,7 +1,7 @@
 {
   "name": "@harness/web",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Harness React renderer (browser, LAN Web UI and Electron)",
   "type": "module",
   "license": "MIT",

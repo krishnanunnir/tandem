@@ -6,7 +6,6 @@ import { call } from "../transport";
 import { cx } from "../util";
 import { Switch } from "../components/common";
 import { useCall } from "./useCall";
-import { Unavailable } from "./Settings";
 
 // ------------------------------------------------------------------ Skills
 
@@ -20,7 +19,6 @@ export function SkillsPane({ view }: { view: ProjectView }) {
         A skill is a folder with a <code>SKILL.md</code>. The agent loads one when a task fits its description; run one yourself by typing <code>/name</code> in the composer, with arguments after it. User skills live in <code>~/.claude/skills</code> (and pi's <code>~/.pi/agent/skills</code>); project skills in <code>.claude/skills</code> load only for trusted projects.
       </p>
       {trust?.needed && !trust.trusted && <p className="muted small">This project is not trusted, so its skills are not loaded.</p>}
-      {!skills && <Unavailable what="Skills" />}
       {skills?.length === 0 && <p className="muted">No skills found.</p>}
       {skills?.map((s) => (
         <div className="ext-row" key={s.path}>
@@ -78,7 +76,6 @@ export function McpPane({ view }: { view: ProjectView }) {
   };
   const kv = (s: string) => Object.fromEntries(s.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.search(/[=:]/); return i < 0 ? [l, ""] : [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
 
-  if (mcp.unavailable) return <><h3>MCP servers</h3><Unavailable what="MCP server management" /></>;
   return (
     <>
       <h3>MCP servers</h3>

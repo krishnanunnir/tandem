@@ -717,7 +717,7 @@ class AppStore {
       this.project(e.p).handle(e);
     } else if (e.t !== "hello") {
       // Global events without a project (oauth, lan…); route project-less transcript events to the active one.
-      if (!["oauth", "lan"].includes(e.t) && this.active) this.active.handle(e);
+      if (e.t !== "oauth" && this.active) this.active.handle(e);
     }
     const set = this.eventListeners.get(e.t);
     if (set) for (const fn of set) fn(e);

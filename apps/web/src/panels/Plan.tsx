@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import { pcall } from "../actions";
 import type { ProjectView } from "../store";
-import { isUnavailable } from "../transport";
 import { markdown } from "../markdown";
 import { Empty } from "../components/common";
 import { composer } from "../components/composerApi";
@@ -16,7 +15,6 @@ interface PlanFile {
 
 export default function Plan({ view }: { view: ProjectView }) {
   const [plans, setPlans] = useState<PlanFile[] | null>(null);
-  const [state, setState] = useState<"ok" | "unavailable">("ok");
   const [sel, setSel] = useState<string | null>(null);
   const [text, setText] = useState<string | null>(null);
 
@@ -27,7 +25,7 @@ export default function Plan({ view }: { view: ProjectView }) {
         setPlans(list);
         if (!sel && list[0]) setSel(list[0].path);
       })
-      .catch((e) => (setPlans([]), isUnavailable(e) && setState("unavailable")));
+      .catch(() => setPlans([]));
   }, [view.id, view.sessionsVersion]);
 
   useEffect(() => {
@@ -35,10 +33,9 @@ export default function Plan({ view }: { view: ProjectView }) {
     setText(null);
     pcall<{ text: string }>("files.read", { path: sel })
       .then((r) => setText(r?.text ?? ""))
-      .catch((e) => setText(isUnavailable(e) ? "_Plan preview isn't available in this backend._" : `_${e.message}_`));
+      .catch((e) => setText(`_${e.message}_`));
   }, [sel]);
 
-  if (state === "unavailable") return <Empty icon="plan" title="Plans aren't available">This backend doesn't support saved plans yet.</Empty>;
   if (!plans) return <div className="wp-empty">Loading…</div>;
   if (!plans.length)
     return (

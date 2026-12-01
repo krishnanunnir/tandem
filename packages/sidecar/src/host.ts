@@ -4,7 +4,6 @@
  * format for the browser.
  */
 
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +24,7 @@ import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
 import { ApiError, samePath } from "./api.ts";
+import { run, SKIP_DIRS } from "./features/workspace.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
 /** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
@@ -190,11 +190,8 @@ export function wireMessage(m: any): Record<string, unknown> | undefined {
   }
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
-  return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: 3000, maxBuffer: 64 << 20 }, (err, out) => resolve(err ? "" : out.trim()));
-  });
-}
+/** git output, or "" on any failure (no repo, no commits). */
+const git = (cwd: string, args: string[]) => run(cwd, "git", args).then((r) => (r.code ? "" : r.out.trim()));
 
 export function createModelRuntime(agentDir: string, network: boolean, credentials?: any) {
   return ModelRuntime.create({
@@ -917,7 +914,6 @@ function fuzzy(s: string, q: string) {
 
 function walk(root: string, max: number): string[] {
   const out: string[] = [];
-  const skip = new Set([".git", "node_modules", ".venv", "__pycache__", "dist", "build", ".next", "target"]);
   const stack = [""];
   while (stack.length && out.length < max) {
     const rel = stack.pop()!;
@@ -928,7 +924,7 @@ function walk(root: string, max: number): string[] {
       continue;
     }
     for (const e of entries) {
-      if (skip.has(e.name)) continue;
+      if (SKIP_DIRS.has(e.name)) continue;
       const r = rel ? rel + "/" + e.name : e.name;
       if (e.isDirectory()) stack.push(r);
       else out.push(r);

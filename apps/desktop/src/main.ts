@@ -54,13 +54,10 @@ if (!app.commandLine.hasSwitch("no-sandbox")) app.enableSandbox();
 const appRoot = app.getAppPath(); // apps/desktop in dev, …/app.asar when packaged
 const unpacked = (p: string) => p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
 
-function rendererRoot(): { root: string; legacy: boolean } {
+function rendererRoot(): string {
   const res = app.isPackaged ? process.resourcesPath : path.resolve(appRoot, "..");
-  const candidates: [string | undefined, boolean][] = [
-    [process.env.HARNESS_WEB_DIR, false],
-    [app.isPackaged ? path.join(res, "web") : path.join(res, "web", "dist"), false],
-  ];
-  for (const [dir, legacy] of candidates) if (dir && fs.existsSync(path.join(dir, "index.html"))) return { root: dir, legacy };
+  const candidates = [process.env.HARNESS_WEB_DIR, app.isPackaged ? path.join(res, "web") : path.join(res, "web", "dist")];
+  for (const dir of candidates) if (dir && fs.existsSync(path.join(dir, "index.html"))) return dir;
   throw new Error("no renderer found: run `npm run build:web`");
 }
 
@@ -346,8 +343,8 @@ function hardenContents() {
 }
 
 function registerProtocol() {
-  const { root, legacy } = rendererRoot();
-  const csp = contentSecurityPolicy(legacy);
+  const root = rendererRoot();
+  const csp = contentSecurityPolicy();
   const version = app.getVersion();
   let indexCache: Buffer | undefined;
   const headers = (type: string, extra: Record<string, string> = {}) => ({
@@ -358,7 +355,7 @@ function registerProtocol() {
     "Referrer-Policy": "no-referrer",
     ...extra,
   });
-  console.error(`[harness] renderer: ${root}${legacy ? " (legacy fallback)" : ""}`);
+  console.error(`[harness] renderer: ${root}`);
 
   protocol.handle("app", async (req) => {
     const url = new URL(req.url);

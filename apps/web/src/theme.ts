@@ -1,4 +1,4 @@
-/** Theme preference: light / dark / system, plus optional plugin theme CSS. */
+/** Theme preference: light / dark / system. */
 
 import { useSyncExternalStore } from "react";
 import { storage } from "./util";
@@ -24,7 +24,6 @@ export function setTheme(p: ThemePref) {
   storage.set("theme", p === "system" ? null : p);
   apply();
 }
-export const getThemePref = () => pref;
 export function toggleTheme() {
   setTheme(resolved() === "dark" ? "light" : "dark");
 }

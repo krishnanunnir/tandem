@@ -43,12 +43,3 @@ export default function Settings({ tab, focus, view, onClose }: { tab?: string; 
     </Modal>
   );
 }
-
-export function Unavailable({ what }: { what: string }) {
-  return (
-    <div className="unavail">
-      <Icon name="alert" />
-      <span>{what} isn't available in this version of the Tandem backend yet.</span>
-    </div>
-  );
-}

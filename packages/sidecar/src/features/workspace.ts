@@ -15,9 +15,9 @@ import type { Host } from "../host.ts";
 
 const host = (p: Params, app: App): Promise<Host> => app.host(typeof p.projectId === "string" ? p.projectId : undefined);
 
-function run(cwd: string, cmd: string, args: string[], input?: string): Promise<{ code: number; out: string; err: string }> {
+export function run(cwd: string, cmd: string, args: string[], input?: string): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd, timeout: 20_000, maxBuffer: 32 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (err: any, out, errOut) => {
+    const child = execFile(cmd, args, { cwd, timeout: 20_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (err: any, out, errOut) => {
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(out), err: String(errOut) });
     });
     if (input !== undefined) child.stdin?.end(input);
@@ -125,7 +125,7 @@ export async function gitStatus(cwd: string) {
 const STATUS_FILES_MAX = 1000;
 const UNTRACKED_COUNTED = 200;
 
-const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", ".next", "dist", "build", "target", ".cache"]);
+export const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", ".next", "dist", "build", "target", ".cache"]);
 
 export function registerWorkspace() {
   registerMethod("git.status", async (p, app) => gitStatus((await host(p, app)).cwd));
