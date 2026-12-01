@@ -1,6 +1,6 @@
 {
   "name": "@harness/sidecar",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Harness pi agent sidecar: runtime, permissions bridge, sessions, projects, HTTP/SSE and stdio RPC",
   "type": "module",
   "license": "MIT",
