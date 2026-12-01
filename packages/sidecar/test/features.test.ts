@@ -720,6 +720,8 @@ test("auto-archive: sessions idle longer than the setting are archived, except p
       const sm = SessionManager.create(dir);
       sm.appendMessage({ role: "user", content: "hello", timestamp: ts } as any);
       sm.appendMessage({ role: "assistant", content: [{ type: "text", text: "hi" }], timestamp: ts } as any);
+      // Idle time comes from the file's mtime, so an old session has an old file.
+      fs.utimesSync(sm.getSessionFile()!, ts / 1000, ts / 1000);
       return sm.getSessionFile()!;
     };
     const [stale, pinned, fresh] = [mk(old), mk(old), mk(Date.now())];

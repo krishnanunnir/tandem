@@ -34,12 +34,13 @@ type Drop = "into" | "before" | "after" | null;
  * (`pinned`), or the date groups when `section` is null. Sessions dropped here
  * move into it (and out of Pinned); section headers dropped on another section reorder.
  */
-export function Zone({ section, pinned, sections, onMoved, onSections, className, children }: {
+export function Zone({ section, pinned, sections, onMoved, onSections, limit, className, children }: {
   section: Section | null;
   pinned?: boolean;
   sections: Section[];
   onMoved: (l: SessionInfo[]) => void;
   onSections: (l: Section[]) => void;
+  limit: number;
   className?: string;
   children: ReactNode;
 }) {
@@ -69,7 +70,7 @@ export function Zone({ section, pinned, sections, onMoved, onSections, className
         e.preventDefault();
         const path = e.dataTransfer.getData(SESSION_MIME);
         if (path) {
-          const l = await act<SessionInfo[]>("session.flags", pinned ? { path, pinned: true } : { path, section: section?.id ?? null, pinned: false });
+          const l = await act<SessionInfo[]>("session.flags", pinned ? { path, limit, pinned: true } : { path, limit, section: section?.id ?? null, pinned: false });
           if (l) onMoved(l);
           return;
         }

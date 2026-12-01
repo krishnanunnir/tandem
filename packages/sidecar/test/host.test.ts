@@ -145,6 +145,15 @@ test("snapshot pairs tool calls with results; sessions list, new, open, fork", a
 
   const list = await host.listSessions();
   assert.ok(list.some((s: any) => s.path === firstFile));
+  // A page holds the newest files only and says whether more exist.
+  const page = await host.listSessionsPage("", 1);
+  assert.equal(page.sessions.length, 1);
+  assert.equal(page.more, list.length > 1);
+  assert.equal(host.sessionFile(firstFile), firstFile);
+  // A search page reads only the newest `limit` files.
+  const miss = await host.listSessionsPage("no-such-text-anywhere", 1);
+  assert.deepEqual(miss.sessions, []);
+  assert.equal(miss.more, list.length > 1);
   await assert.rejects(host.openSession("/etc/passwd"), /unknown session/);
 
   await host.openSession(firstFile);

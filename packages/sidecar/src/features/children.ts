@@ -248,7 +248,7 @@ export async function openSide(app: App, parent: Host, sessionFile?: string) {
   if (sessionFile) {
     const live = [...children.values()].find((c) => c.host && samePath(c.host.state().sessionFile, sessionFile));
     if (live) return info(live);
-    if (!(await parent.listSessions()).some((s: any) => samePath(s.path, sessionFile))) throw new ApiError("not_found", "unknown session");
+    if (!parent.sessionFile(sessionFile)) throw new ApiError("not_found", "unknown session");
   }
   if (listChildren(parent.id).length >= MAX_CHILDREN) throw new ApiError("bad_request", `at most ${MAX_CHILDREN} sessions open at once; stop one first`);
   const c: Child = { app, id: `${parent.id}-${randomBytes(3).toString("hex")}`.slice(-64), parentId: parent.id, title: "Session", reportBack: false, side: true };

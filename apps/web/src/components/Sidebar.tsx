@@ -25,15 +25,17 @@ export async function openFolder() {
 }
 
 /** Last unfiltered session list per project, so switching projects shows the right list at once instead of the old one or a blank. */
-type Lists = { list: SessionInfo[]; sections: Section[] };
+type Lists = { list: SessionInfo[]; sections: Section[]; more: boolean };
 const listCache = new Map<string, Lists>();
+/** Sessions per page; scrolling to the end of the list asks for the next one. */
+const PAGE = 100;
 
-async function fetchLists(pid: string, query?: string): Promise<Lists> {
+async function fetchLists(pid: string, query?: string, limit = PAGE): Promise<Lists> {
   const [r, secs] = await Promise.all([
-    call<SessionInfo[]>("sessions.list", { projectId: pid, query: query || undefined }),
+    call<{ sessions: SessionInfo[]; more: boolean }>("sessions.list", { projectId: pid, query: query || undefined, limit }),
     call<Section[]>("sections.list", { projectId: pid }).catch(() => []),
   ]);
-  return { list: Array.isArray(r) ? r : [], sections: Array.isArray(secs) ? secs : [] };
+  return { list: Array.isArray(r?.sessions) ? r.sessions : [], more: !!r?.more, sections: Array.isArray(secs) ? secs : [] };
 }
 
 const shallowEq = (a: object, b: object) => {
@@ -108,12 +110,12 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
 }
 
 // Props are primitives or stable references so React.memo skips every row whose content did not change.
-const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag }: { s: SessionInfo; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean }) {
+const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
   const flag = async (f: { pinned?: boolean; archived?: boolean; section?: string | null }) => {
     setMenu(null);
-    const list = await act<SessionInfo[]>("session.flags", { path: s.path, ...f });
+    const list = await act<SessionInfo[]>("session.flags", { path: s.path, limit: limit.current, ...f });
     if (list) onChanged(list);
   };
   return (
@@ -227,6 +229,11 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
   const [ready, setReady] = useState(() => listCache.has(pid));
   const [closed, setClosed] = useState<string[]>(() => storage.get("sidebar.closedSections", []));
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE);
+  // A ref, so a new page does not re-render every memoized row.
+  const limitRef = useRef(limit);
+  limitRef.current = limit;
+  const [more, setMore] = useState(() => listCache.get(pid)?.more ?? false);
   // Optimistic highlight: the clicked row turns active at once, before session.open returns.
   const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
   const cur = view.state?.sessionFile;
@@ -256,6 +263,8 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
     },
     [pid],
   );
+  // A pin or move answers with the unfiltered list; during a search keep the results, and sessions_changed refetches them.
+  const onFlagged = useCallback((next: SessionInfo[]) => !query && setList(next), [query, setList]);
   const onOpen = useCallback((path: string) => {
     setPending({ path, from: app.active?.getSnapshot().state?.sessionFile });
     openSession(path).then((ok) => !ok && setPending(null), () => setPending(null));
@@ -269,11 +278,12 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
     const t = setTimeout(
       async () => {
         try {
-          const l = await fetchLists(pid, q);
+          const l = await fetchLists(pid, q, limit);
           if (cancelled) return;
           if (!q) listCache.set(pid, l);
           setSections(l.sections);
           setList(l.list);
+          setMore(l.more);
         } catch {
           if (!cancelled && !listCache.has(pid)) setList([]);
         }
@@ -286,7 +296,16 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [pid, query, projVersion, view.sessionsVersion]);
+  }, [pid, query, limit, projVersion, view.sessionsVersion]);
+  // Load the next page when the end of the list scrolls into view. A search goes further back only on a click.
+  const sentinel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !more || query) return;
+    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && setLimit((l) => l + PAGE));
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, list, query]);
 
   const { rows, pinRows, secRows } = useMemo(() => {
     // Subagent transcripts belong to their parent's Agents panel, like Claude; only child sessions get sidebar rows.
@@ -351,14 +370,15 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
         approvals={c ? status[c.id]?.approvals ?? 0 : here ? own.approvals.length : 0}
         childId={c?.id}
         depth={r.depth}
-        onChanged={setList}
+        onChanged={onFlagged}
         onOpen={onOpen}
         sections={r.depth ? undefined : sections}
         drag={!r.depth && !query}
+        limit={limitRef}
       />
     );
   };
-  const zone = { sections, onMoved: setList, onSections: setSections };
+  const zone = { sections, onMoved: onFlagged, onSections: setSections, limit };
   // While a session is dragged, show the Pinned drop zone even when nothing is pinned yet.
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
@@ -383,9 +403,9 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
     <>
       <div className="sb-search">
         <Icon name="search" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search sessions" autoComplete="off" spellCheck={false} aria-label="Search sessions" />
+        <input value={query} onChange={(e) => (setQuery(e.target.value), setLimit(PAGE))} placeholder="Search sessions" autoComplete="off" spellCheck={false} aria-label="Search sessions" />
         {query && (
-          <button className="clear" onClick={() => setQuery("")} aria-label="Clear search">
+          <button className="clear" onClick={() => (setQuery(""), setLimit(PAGE))} aria-label="Clear search">
             <Icon name="x" />
           </button>
         )}
@@ -417,8 +437,13 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
               </div>
             </div>
           )}
-          {rows.length === 0 && !pinRows.length && !starting && (!sections.length || query) && ready && <div className="sb-empty">{query ? "No matching sessions" : "Your sessions will appear here"}</div>}
+          {rows.length === 0 && !pinRows.length && !starting && (!sections.length || query) && ready && <div className="sb-empty">{query ? (more ? `No matches in the ${limit} newest sessions` : "No matching sessions") : "Your sessions will appear here"}</div>}
           {rows.map(renderRow)}
+          {more && ready && (
+            <button ref={sentinel} className="sb-item subtle" onClick={() => setLimit((l) => l + PAGE)}>
+              {query ? "Search older sessions" : "Show more"}
+            </button>
+          )}
         </Zone>
       </div>
     </>

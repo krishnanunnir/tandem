@@ -29,7 +29,8 @@ export default function Palette({ onClose }: { onClose: () => void }) {
   const pid = app.v.activeId;
 
   useEffect(() => {
-    if (pid) call<SessionInfo[]>("sessions.list", { projectId: pid }).then((r) => setSessions(Array.isArray(r) ? r : []), () => {});
+    // The newest sessions only: listing all of them would parse every session file in the project.
+    if (pid) call<{ sessions: SessionInfo[] }>("sessions.list", { projectId: pid, limit: 100 }).then((r) => setSessions(Array.isArray(r?.sessions) ? r.sessions : []), () => {});
     loadModels().then(setModels);
   }, [pid]);
 

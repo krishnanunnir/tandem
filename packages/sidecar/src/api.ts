@@ -51,6 +51,10 @@ const sectionName = (v: unknown) => {
   return name;
 };
 
+const pageLimit = (v: unknown) => {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 100_000) throw new ApiError("bad_request", "limit must be a positive integer");
+  return v;
+};
 const optStr = (v: unknown, name: string, max = 200_000) => (v === undefined || v === null ? undefined : str(v, name, max));
 
 /** Resolve the Host a project-scoped call targets. */
@@ -139,7 +143,12 @@ const methods: Record<string, Handler> = {
     await h.compact(optStr(p.instructions, "instructions", 4000));
     return h.state();
   },
-  "sessions.list": async (p, app) => (await host(p, app)).listSessions(optStr(p.query, "query", 200) ?? ""),
+  // With `limit`, one page: { sessions, more }. Without, every session (Archived, the palette).
+  "sessions.list": async (p, app) => {
+    const h = await host(p, app);
+    const query = optStr(p.query, "query", 200) ?? "";
+    return p.limit === undefined ? h.listSessions(query) : h.listSessionsPage(query, pageLimit(p.limit));
+  },
   "session.new": async (p, app) => {
     const h = await host(p, app);
     await h.newSession();
@@ -159,9 +168,9 @@ const methods: Record<string, Handler> = {
       return h.state();
     }
     // Rename a session that isn't open: append pi's session-info entry to its file.
-    const known = (await h.listSessions()).find((s: any) => samePath(s.path, file));
+    const known = h.sessionFile(file);
     if (!known) throw new ApiError("not_found", "unknown session");
-    SessionManager.open(known.path).appendSessionInfo(name.trim().slice(0, 120));
+    SessionManager.open(known).appendSessionInfo(name.trim().slice(0, 120));
     h.emit({ t: "sessions_changed" });
     return h.state();
   },
@@ -170,7 +179,7 @@ const methods: Record<string, Handler> = {
   "session.flags": async (p, app) => {
     const h = await host(p, app);
     const file = str(p.path, "path", 4096);
-    const known = (await h.listSessions()).find((s: any) => samePath(s.path, file));
+    const known = h.sessionFile(file);
     if (!known) throw new ApiError("not_found", "unknown session");
     let section: string | undefined;
     if (p.section !== undefined) {
@@ -178,8 +187,9 @@ const methods: Record<string, Handler> = {
       section = p.section ? str(p.section, "section", 64) : "";
       if (section && !h.sections().some((x) => x.id === section)) throw new ApiError("not_found", "unknown section");
     }
-    h.setSessionFlags(known.path, { pinned: p.pinned === undefined ? undefined : !!p.pinned, archived: p.archived === undefined ? undefined : !!p.archived, section });
-    return h.listSessions();
+    h.setSessionFlags(known, { pinned: p.pinned === undefined ? undefined : !!p.pinned, archived: p.archived === undefined ? undefined : !!p.archived, section });
+    // The sidebar passes its page size so the answer replaces its list without growing it.
+    return p.limit === undefined ? h.listSessions() : (await h.listSessionsPage("", pageLimit(p.limit))).sessions;
   },
   "sections.list": async (p, app) => (await host(p, app)).sections(),
   "sections.create": async (p, app) => {

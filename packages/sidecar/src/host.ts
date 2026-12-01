@@ -583,10 +583,10 @@ export class Host {
   }
 
   async openSession(file: string) {
-    const known = (await this.listSessions()).find((s: any) => samePath(s.path, file));
+    const known = this.sessionFile(file);
     if (!known) throw new Error("unknown session");
     this.guard.cancelAll();
-    await this.runtime.switchSession(known.path);
+    await this.runtime.switchSession(known);
     this.guard.clearSession();
     await this.bind();
   }
@@ -706,48 +706,54 @@ export class Host {
     const days = Number(store.setting("autoArchiveDays", 0));
     if (!(days > 0)) return;
     const cutoff = Date.now() - days * 86_400_000;
-    const open = this.session?.sessionFile;
     let changed = false;
     for (const s of list) {
       const f = store.sessionFlags(s.path);
-      if (f.archived || f.pinned || samePath(s.path, open ?? "")) continue;
+      if (f.archived || f.pinned || this.isOpen(s.path)) continue;
       if (Math.max(+new Date(s.modified), f.unarchived ?? 0) < cutoff) (store.setSessionFlags(s.path, { archived: true }), (changed = true));
     }
     if (changed) this.emit({ t: "sessions_changed" });
   }
 
-  /** Sessions for this project, newest first. `query` searches titles and full message text. */
+  /** Parsed session infos by file, with the (mtime, size) key they were parsed at. */
   private sessionCache = new Map<string, { key: string; info: any }>();
 
-  /**
-   * pi's SessionManager.list re-parses every session file. Keep parsed infos
-   * keyed by (mtime, size) and only hand pi the files that changed, through a
-   * temporary directory of symlinks.
-   */
-  private async cachedSessionInfos(): Promise<any[]> {
+  /** This project's session files, newest first by mtime, with the (mtime, size) key the parse cache is checked against. */
+  private sessionFiles(): SessionFiles | undefined {
     const dir = this.session.sessionManager.getSessionDir();
-    if (!dir) return [];
+    if (!dir) return;
     let names: string[] = [];
     try {
       names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
     } catch {
-      return [];
+      return;
     }
-    const current = new Map<string, string>();
+    const key = new Map<string, string>();
+    const mtime = new Map<string, number>();
     for (const n of names) {
       const full = path.join(dir, n);
       try {
         const st = fs.statSync(full);
-        current.set(full, `${st.mtimeMs}:${st.size}`);
+        key.set(full, `${st.mtimeMs}:${st.size}`);
+        mtime.set(full, st.mtimeMs);
       } catch {
         /* vanished */
       }
     }
-    for (const k of [...this.sessionCache.keys()]) if (!current.has(k)) this.sessionCache.delete(k);
-    const stale = [...current].filter(([f, key]) => this.sessionCache.get(f)?.key !== key).map(([f]) => f);
+    for (const k of [...this.sessionCache.keys()]) if (!key.has(k)) this.sessionCache.delete(k);
+    return { dir, key, mtime, files: [...key.keys()].sort((x, y) => mtime.get(y)! - mtime.get(x)!) };
+  }
+
+  /**
+   * Parsed infos for `want` only. pi's SessionManager.list parses a whole directory, so hand it just the files that
+   * changed since they were cached, through a temporary directory of symlinks.
+   */
+  private async sessionInfos(all: SessionFiles, want: string[]): Promise<any[]> {
+    const { dir, key } = all;
+    const stale = want.filter((f) => this.sessionCache.get(f)?.key !== key.get(f));
     if (stale.length) {
       let infos: any[];
-      if (stale.length > current.size / 2) infos = await SessionManager.list(this.cwd, dir);
+      if (stale.length > key.size / 2) infos = await SessionManager.list(this.cwd, dir);
       else {
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "harness-sl-"));
         try {
@@ -757,18 +763,59 @@ export class Host {
           fs.rmSync(tmp, { recursive: true, force: true });
         }
       }
-      for (const i of infos) if (current.has(i.path)) this.sessionCache.set(i.path, { key: current.get(i.path)!, info: i });
+      for (const i of infos) if (key.has(i.path)) this.sessionCache.set(i.path, { key: key.get(i.path)!, info: i });
     }
-    return [...current.keys()].map((f) => this.sessionCache.get(f)?.info).filter(Boolean);
+    return want.map((f) => this.sessionCache.get(f)?.info).filter(Boolean);
+  }
+
+  /** Whether `file` is the open session; the basename check skips resolving paths for every other file. */
+  private isOpen(file: string) {
+    const open = this.session?.sessionFile;
+    return !!open && path.basename(open) === path.basename(file) && samePath(open, file);
+  }
+
+  /** `file` if it is one of this project's session files, checked without parsing any session. */
+  sessionFile(file: string): string | undefined {
+    const dir = this.session.sessionManager.getSessionDir();
+    if (!dir || !file.endsWith(".jsonl")) return;
+    const full = path.join(dir, path.basename(file));
+    return fs.existsSync(full) && samePath(full, file) ? full : undefined;
   }
 
   async listSessions(query = "") {
-    const list = await this.cachedSessionInfos();
+    return (await this.listSessionsPage(query)).sessions;
+  }
+
+  /**
+   * One page of sessions, so a project with thousands of them never parses them all at once.
+   * - No query: the newest `limit` files by mtime, plus pinned, sectioned and open ones wherever they fall.
+   * - A query: matches among the newest `limit` files only; a bigger `limit` searches further back.
+   * `more` says older files were left out.
+   */
+  async listSessionsPage(query = "", limit = Infinity): Promise<{ sessions: any[]; more: boolean }> {
     const store = this.opts.store;
-    if (store) this.autoArchive(list, store);
+    const all = this.sessionFiles();
+    if (!all) return { sessions: [], more: false };
+    // File mtimes are enough to find idle sessions, so auto-archive covers every session without parsing any.
+    if (store) this.autoArchive(all.files.map((f) => ({ path: f, modified: all.mtime.get(f) })), store);
     const q = query.trim().toLowerCase();
-    return list
-      .filter((s: any) => !q || `${s.name ?? ""} ${s.firstMessage ?? ""} ${s.allMessagesText ?? ""}`.toLowerCase().includes(q))
+    const more = all.files.length > limit;
+    const want = q
+      ? all.files.slice(0, limit)
+      : all.files.filter((f, i) => {
+          if (i < limit || this.isOpen(f)) return true;
+          const fl: any = store?.sessionFlags(f) ?? {};
+          return (fl.pinned || fl.section) && !fl.archived;
+        });
+    let list = await this.sessionInfos(all, want);
+    // Search results leave out what the sidebar hides (empty sessions, subagent runs), so a page is all real rows.
+    if (q)
+      list = list.filter(
+        (s: any) =>
+          (this.isOpen(s.path) || (s.messageCount > 0 && !(s.parentSessionPath && /^↳/.test(s.name ?? "")))) &&
+          `${s.name ?? ""} ${s.firstMessage ?? ""} ${s.allMessagesText ?? ""}`.toLowerCase().includes(q),
+      );
+    const sessions = list
       .map((s: any) => {
         let snippet: string | undefined;
         if (q && s.allMessagesText) {
@@ -791,7 +838,8 @@ export class Host {
           snippet,
         };
       })
-      .sort((a: any, b: any) => b.modified - a.modified);
+      .sort((x: any, y: any) => y.modified - x.modified);
+    return { sessions, more };
   }
 
   async setTrust(trusted: boolean) {
@@ -872,3 +920,5 @@ function walk(root: string, max: number): string[] {
   }
   return out.sort();
 }
+
+type SessionFiles = { dir: string; key: Map<string, string>; mtime: Map<string, number>; files: string[] };
