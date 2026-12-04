@@ -738,24 +738,22 @@ svg { flex: none; }
    Working indicator, notices
    =================================================================== */
 .working {
-  display: flex; align-items: center; gap: 10px; margin: 12px 0 4px;
-  padding: 8px 12px; border-radius: 10px;
-  background: var(--bg-raised);
-  border: 0.5px solid color-mix(in srgb, var(--accent) 26%, var(--border));
-  box-shadow: var(--shadow-sm);
-  color: var(--fg-muted); font-size: 13.5px;
-  animation: fade-up .25s var(--ease) both;
+  display: inline-flex; align-items: center; gap: 8px; margin: 10px 0 4px;
+  padding: 2px 0;
+  color: var(--fg-muted); font-size: 13px;
+  animation: fade-up .2s var(--ease) both;
 }
 .working .verb {
-  color: var(--fg-soft);
+  color: var(--fg-muted);
   animation: pulse-soft 2s ease-in-out infinite;
   font-weight: 500;
 }
 .working .meta {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 7px;
-  font-size: 12px; color: var(--fg-faint); font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--fg-faint); font-variant-numeric: tabular-nums;
 }
-.working .meta .kbd { background: var(--bg); }
+.working .meta .sep { opacity: .55; }
+.working .meta .hint { opacity: .85; }
 
 .notice {
   display: flex; align-items: center; gap: 8px; margin: 10px 0 14px;
@@ -1145,22 +1143,24 @@ svg { flex: none; }
 .strip-t b { font-weight: 500; color: var(--fg-soft); }
 .strip .link { flex: none; }
 /* A collapsed run of thinking + tool steps */
-.activity { margin: 6px 0 14px; }
+.activity { margin: 4px 0 10px; }
 .act-head {
-  display: flex; align-items: center; gap: 9px; width: 100%;
-  padding: 5px 10px; border-radius: 9px; text-align: left;
-  color: var(--fg-muted); font-size: 13.5px; cursor: pointer;
-  background: var(--bg-hover); border: 0.5px solid var(--border);
-  transition: background .12s, border-color .12s;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 3px 8px 3px 5px; margin-left: -5px; border-radius: 7px; text-align: left;
+  color: var(--fg-muted); font-size: 13px; cursor: pointer;
+  background: transparent; border: none;
+  transition: background .12s, color .12s;
 }
-.act-head:hover { background: var(--bg-active); border-color: var(--border-strong); }
-.act-txt { font-weight: 500; color: var(--fg-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.act-ms { margin-left: auto; font-size: 12px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
-.act-head .chev { width: 14px; height: 14px; color: var(--fg-faint); flex: none; transition: transform .15s; }
-.act-head .act-ms + .chev, .act-head .st-pill + .chev { margin-left: 0; }
-.act-head .act-txt + .chev { margin-left: auto; }
+.act-head:hover { background: var(--bg-hover); color: var(--fg); }
+.act-txt { font-weight: 500; color: var(--fg-soft); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color .12s; }
+.act-head:hover .act-txt { color: var(--fg); }
+.act-sep { color: var(--fg-faint); opacity: .55; flex: none; }
+.act-err { color: var(--red); font-size: 12.5px; font-weight: 500; flex: none; }
+.act-ms { font-size: 12.5px; color: var(--fg-faint); font-variant-numeric: tabular-nums; flex: none; }
+.act-head .chev { width: 13px; height: 13px; color: var(--fg-faint); flex: none; opacity: .75; transition: transform .15s, opacity .12s; }
+.act-head:hover .chev { opacity: 1; }
 .activity.open .act-head .chev { transform: rotate(90deg); }
-.act-body { margin: 6px 0 0 12px; padding-left: 8px; border-left: 0.5px solid var(--border-strong); }
+.act-body { margin: 6px 0 2px 7px; padding-left: 10px; border-left: 1px solid var(--border); }
 .act-body > .turn { margin-top: 4px; margin-bottom: 4px; }
 .sidebar { position: relative; }
 .sb-resize { position: absolute; right: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 31; touch-action: none; }

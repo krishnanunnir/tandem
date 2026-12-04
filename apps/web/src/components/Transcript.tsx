@@ -222,10 +222,20 @@ const Activity = memo(function Activity({ steps }: { steps: Step[] }) {
   return (
     <div className={cx("activity turn", open && "open", !live && "done-row")}>
       <button className="act-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <StatusGlyph tone={live ? "running" : failed ? "err" : "ok"} />
+        <StatusGlyph tone={live ? "running" : failed ? "err" : "ok"} size="sm" />
         <span className="act-txt">{text}</span>
-        {failed > 0 && <StatusPill tone="err" icon="glyph">{failed} failed</StatusPill>}
-        {!live && ms > 0 && <span className="act-ms">{fmtDuration(ms)}</span>}
+        {failed > 0 && (
+          <>
+            <span className="act-sep" aria-hidden="true">·</span>
+            <span className="act-err">{failed} failed</span>
+          </>
+        )}
+        {!live && ms > 0 && (
+          <>
+            <span className="act-sep" aria-hidden="true">·</span>
+            <span className="act-ms">{fmtDuration(ms)}</span>
+          </>
+        )}
         <Icon name="chev" className="chev" />
       </button>
       {open ? (
@@ -284,11 +294,12 @@ function Working({ start, label }: { start: number | null; label?: string }) {
   const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
   return (
     <div className="working" role="status">
-      <OrbitalSpinner size="lg" />
+      <OrbitalSpinner size="sm" />
       <span className="verb">{label ?? VERBS[verb]}…</span>
       <span className="meta">
         <span>{clock}</span>
-        <kbd className="kbd" title="Press Esc to interrupt">Esc</kbd>
+        <span className="sep" aria-hidden="true">·</span>
+        <span className="hint" title="Press Esc to interrupt">Esc to stop</span>
       </span>
     </div>
   );
