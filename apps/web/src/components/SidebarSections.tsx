@@ -11,11 +11,11 @@ import { TitleInput } from "./Topbar";
 export const SESSION_MIME = "application/x-tandem-session";
 const SECTION_MIME = "application/x-tandem-section";
 
-/** Ask for a name and create a section in the active project; resolves to the new list. */
-export async function newSection(): Promise<Section[] | null> {
+/** Ask for a name and create a section in the target (or active) project; resolves to the new list. */
+export async function newSection(projectId?: string): Promise<Section[] | null> {
   const name = await askText("New section");
   if (!name?.trim()) return null;
-  return projectAct<Section[]>("sections.create", { name: name.trim() });
+  return projectAct<Section[]>("sections.create", { name: name.trim() }, undefined, projectId);
 }
 
 /** Props that make a session row draggable onto a section. */
@@ -34,7 +34,8 @@ type Drop = "into" | "before" | "after" | null;
  * (`pinned`), or the date groups when `section` is null. Sessions dropped here
  * move into it (and out of Pinned); section headers dropped on another section reorder.
  */
-export function Zone({ section, pinned, sections, onMoved, onSections, limit, className, children }: {
+export function Zone({ projectId, section, pinned, sections, onMoved, onSections, limit, className, children }: {
+  projectId?: string;
   section: Section | null;
   pinned?: boolean;
   sections: Section[];
@@ -70,7 +71,7 @@ export function Zone({ section, pinned, sections, onMoved, onSections, limit, cl
         e.preventDefault();
         const path = e.dataTransfer.getData(SESSION_MIME);
         if (path) {
-          const l = await projectAct<SessionInfo[]>("session.flags", pinned ? { path, limit, pinned: true } : { path, limit, section: section?.id ?? null, pinned: false });
+          const l = await projectAct<SessionInfo[]>("session.flags", pinned ? { path, limit, pinned: true } : { path, limit, section: section?.id ?? null, pinned: false }, undefined, projectId);
           if (l) onMoved(l);
           return;
         }
@@ -78,7 +79,7 @@ export function Zone({ section, pinned, sections, onMoved, onSections, limit, cl
         if (!section || !id || id === section.id) return;
         const ids = sections.map((x) => x.id).filter((x) => x !== id);
         ids.splice(ids.indexOf(section.id) + (d === "after" ? 1 : 0), 0, id);
-        const l = await projectAct<Section[]>("sections.reorder", { ids });
+        const l = await projectAct<Section[]>("sections.reorder", { ids }, undefined, projectId);
         if (l) onSections(l);
       }}
     >
@@ -87,7 +88,8 @@ export function Zone({ section, pinned, sections, onMoved, onSections, limit, cl
   );
 }
 
-export function SectionHeader({ sec, sections, count, open, onToggle, onSections }: {
+export function SectionHeader({ projectId, sec, sections, count, open, onToggle, onSections }: {
+  projectId?: string;
   sec: Section;
   sections: Section[];
   count: number;
@@ -100,7 +102,7 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
   const i = sections.findIndex((x) => x.id === sec.id);
   const run = async (method: string, params: object) => {
     setMenu(null);
-    const l = await projectAct<Section[]>(method, params);
+    const l = await projectAct<Section[]>(method, params, undefined, projectId);
     if (l) onSections(l);
   };
   const move = (by: number) => {

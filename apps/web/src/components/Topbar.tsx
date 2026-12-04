@@ -119,7 +119,7 @@ function BranchPopover({ anchor, currentBranch, onClose }: { anchor: HTMLElement
     it.kind === "pr" ? "Pull requests" : it.kind === "create" ? "New branch" : it.branch.remote ? "Remote branches" : "Branches";
 
   return (
-    <Popover anchor={anchor} onClose={onClose} width={400} align="right" className="pop-branch">
+    <Popover anchor={anchor} onClose={onClose} width={400} align="left" className="pop-branch">
       <div className="pop-search">
         <input
           ref={input}
@@ -250,6 +250,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
   const [editing, setEditing] = useState(false);
   const [fork, setFork] = useState<HTMLElement | null>(null);
   const [branchAnchor, setBranchAnchor] = useState<HTMLElement | null>(null);
+  const [dirtyCount, setDirtyCount] = useState<number>(0);
   const forkBtn = useRef<HTMLButtonElement>(null);
   const branchBtn = useRef<HTMLButtonElement>(null);
   const { theme } = useTheme();
@@ -268,6 +269,29 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
   useEffect(() => {
     document.title = st?.project ? `${st.project} · Tandem` : "Tandem";
   }, [st?.project]);
+
+  // Lightweight dirty-file count for the topbar Changes trigger.
+  useEffect(() => {
+    if (!view.id || !st?.branch || view.busy) return;
+    let off = false;
+    const t = setTimeout(() => {
+      pcall<{ repo?: boolean; files?: unknown[]; staged?: unknown[]; unstaged?: unknown[]; untracked?: unknown[] }>("git.status")
+        .then((r) => {
+          if (off || !r) return;
+          if (Array.isArray(r.files)) {
+            setDirtyCount(r.files.length);
+          } else {
+            const n = (r.staged?.length ?? 0) + (r.unstaged?.length ?? 0) + (r.untracked?.length ?? 0);
+            setDirtyCount(n);
+          }
+        })
+        .catch(() => !off && setDirtyCount(0));
+    }, 180);
+    return () => {
+      off = true;
+      clearTimeout(t);
+    };
+  }, [view.id, st?.branch, view.busy, view.sessionsVersion]);
 
   return (
     <header className="topbar">
@@ -293,39 +317,41 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
             {title.length > 60 ? title.slice(0, 60) + "…" : title}
           </button>
         )}
+        {st?.branch && (
+          <>
+            <span className="top-sep hide-sm" aria-hidden="true">/</span>
+            <button
+              ref={branchBtn}
+              className={cx("chip-branch hide-sm", !!branchAnchor && "on")}
+              title={`${st.project} · Switch branch or PR`}
+              aria-label={`Branch ${st.branch} · switch branch or PR`}
+              aria-expanded={!!branchAnchor}
+              onClick={(e) => setBranchAnchor((a) => (a ? null : e.currentTarget))}
+            >
+              <Icon name="branch" />
+              <span className="mono">{st.branch}</span>
+              <Icon name="chevdown" className="chip-chev" />
+            </button>
+          </>
+        )}
       </div>
       <div className="top-right">
-        {st && (
-          <span className="chip hide-sm" title={st.cwd}>
-            <Icon name="folder" />
-            <span>{st.project}</span>
-            {st.branch && (
-              <>
-                <span className="sep" />
-                <button
-                  ref={branchBtn}
-                  className={cx("chip-branch", !!branchAnchor && "on")}
-                  title="Switch branch or PR"
-                  aria-label={`Branch ${st.branch} · switch branch or PR`}
-                  aria-expanded={!!branchAnchor}
-                  onClick={(e) => setBranchAnchor((a) => (a ? null : e.currentTarget))}
-                >
-                  <Icon name="branch" />
-                  <span className="mono">{st.branch}</span>
-                  <Icon name="chevdown" className="chip-chev" />
-                </button>
-              </>
-            )}
-          </span>
-        )}
+        <button
+          className={cx("top-changes", panelOpen && "on")}
+          title={`Work panel (${MOD}J)`}
+          aria-label="Toggle work panel"
+          aria-pressed={panelOpen}
+          onClick={onPanel}
+        >
+          <Icon name="panelRight" />
+          <span className="hide-sm">Changes</span>
+          {dirtyCount > 0 && <span className="cnt mono">{dirtyCount > 99 ? "99+" : dirtyCount}</span>}
+        </button>
         <button ref={forkBtn} className="icon-btn" title="Rewind & branch from an earlier message" aria-label="Rewind" onClick={(e) => setFork(e.currentTarget)}>
           <Icon name="fork" />
         </button>
         <button className="icon-btn" title={theme === "dark" ? "Light mode" : "Dark mode"} aria-label="Toggle theme" onClick={toggleTheme}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
-        </button>
-        <button className={"icon-btn" + (panelOpen ? " on" : "")} title={`Work panel (${MOD}J)`} aria-label="Toggle work panel" aria-pressed={panelOpen} onClick={onPanel}>
-          <Icon name="panelRight" />
         </button>
       </div>
       {fork && <RewindPopover anchor={fork} onClose={() => setFork(null)} />}

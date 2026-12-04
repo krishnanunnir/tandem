@@ -6,7 +6,7 @@ import type { ProjectView } from "../store";
 import { toggleTheme } from "../theme";
 import { cx, skillCommands, storage } from "../util";
 import { composer } from "./composerApi";
-import { ContextPopover, ContextRing, FolderButton, ModePopover, ModelPopover } from "./Pickers";
+import { ContextPopover, ContextRing, ModePopover, ModelPopover } from "./Pickers";
 
 export interface Command {
   cmd: string;
@@ -414,8 +414,6 @@ export function Composer({ view }: { view: ProjectView }) {
         </div>
         {drag && <div className="drop-hint"><Icon name="image" /> Drop images to attach</div>}
       </div>
-      <div className="c-under">
-      <FolderButton />
       <div className="dock-hint">
         {text.trimStart().startsWith("!") ? (
           <>
@@ -430,7 +428,6 @@ export function Composer({ view }: { view: ProjectView }) {
             <span className="kbd">/</span> commands · <span className="kbd">@</span> files · <span className="kbd">!</span> shell · <span className="kbd">⇧⏎</span> new line · <span className="kbd">⇧⇥</span> mode · <span className="kbd">⌘K</span> palette
           </>
         )}
-      </div>
       </div>
       {pop?.kind === "mode" && <ModePopover anchor={pop.el} mode={mode} onClose={() => setPop(null)} />}
       {pop?.kind === "model" && st && <ModelPopover anchor={pop.el} state={st} onClose={() => setPop(null)} />}

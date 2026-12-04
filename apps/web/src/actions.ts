@@ -34,8 +34,8 @@ export async function act<T = any>(method: string, params: object = {}, okMsg?: 
 }
 
 /** Project-level action (always targets the owning project even when a child/side session is active). */
-export async function projectAct<T = any>(method: string, params: object = {}, okMsg?: string): Promise<T | null> {
-  return act<T>(method, { projectId: rootPid(), ...params }, okMsg);
+export async function projectAct<T = any>(method: string, params: object = {}, okMsg?: string, targetProjectId?: string): Promise<T | null> {
+  return act<T>(method, { projectId: targetProjectId ?? rootPid(), ...params }, okMsg);
 }
 
 export function applyState(st: State | null | undefined) {
@@ -123,13 +123,14 @@ async function openSide(path?: string) {
 
 let newSessionInflight: Promise<void> | null = null;
 
-export function newSession(): Promise<void> {
+export function newSession(targetProjectId?: string): Promise<void> {
   if (newSessionInflight) return newSessionInflight;
+  const switching = !!targetProjectId && app.projectOf(app.v.activeId) !== targetProjectId;
   const cur = app.active;
-  if (!cur) return Promise.resolve();
-  const snap = cur.getSnapshot();
+  if (!switching && !cur) return Promise.resolve();
+  const snap = !switching ? cur!.getSnapshot() : null;
   // Already on an empty, idle session: focus and pulse the composer right away with zero RPC.
-  if (snap.loaded && !snap.hasItems && !snap.busy && !snap.approvals.length) {
+  if (snap && snap.loaded && !snap.hasItems && !snap.busy && !snap.approvals.length) {
     composer.focus();
     composer.pulse();
     return Promise.resolve();
@@ -137,10 +138,14 @@ export function newSession(): Promise<void> {
   let done = false;
   const run = (async () => {
     try {
+      if (switching && targetProjectId) {
+        await app.activate(targetProjectId);
+      }
       const curChild = app.child(app.v.activeId);
+      const curSnap = app.active?.getSnapshot();
       if (curChild && app.project(curChild.parentId).getSnapshot().busy) {
         // Parent is busy: open a fresh side session directly without flashing the parent transcript.
-        const prevId = curChild.side && !snap.busy ? curChild.id : null;
+        const prevId = curChild.side && !curSnap?.busy ? curChild.id : null;
         if (prevId && app.v.children.length >= 8) await call("children.stop", { id: prevId }).catch(() => {});
         const ok = await openSide();
         if (ok && prevId && app.child(prevId)) call("children.stop", { id: prevId }).catch(() => {});
@@ -174,13 +179,16 @@ export function newSession(): Promise<void> {
 }
 
 /** Resolves to true when the session was opened (the sidebar keeps its optimistic highlight only then). */
-export async function openSession(path: string): Promise<boolean> {
+export async function openSession(path: string, targetProjectId?: string): Promise<boolean> {
   // A live child session opens in its own view; its file must not be loaded into the parent too.
   const live = app.v.children.find((c) => c.sessionFile === path);
   if (live) {
     await app.activate(live.id);
     requestAnimationFrame(() => composer.focus({ soft: true }));
     return true;
+  }
+  if (targetProjectId && app.projectOf(app.v.activeId) !== targetProjectId) {
+    await app.activate(targetProjectId);
   }
   await leaveChild();
   const ps = app.active;
@@ -203,13 +211,13 @@ export async function openSession(path: string): Promise<boolean> {
   return !!st;
 }
 
-export async function renameSession(name: string, path?: string) {
+export async function renameSession(name: string, path?: string, targetProjectId?: string) {
   const st = path
-    ? await projectAct<State>("session.rename", { name, path })
+    ? await projectAct<State>("session.rename", { name, path }, undefined, targetProjectId)
     : await act<State>("session.rename", { name });
   if (st) {
     if (!path) applyState(st);
-    const parent = rootPid();
+    const parent = targetProjectId ?? rootPid();
     if (parent) app.project(parent).bumpSessions();
     app.active?.bumpSessions();
   }

@@ -74,6 +74,7 @@ for (let attempt = 1; ; attempt++) {
         HARNESS_HOME: path.join(home, ".harness"),
         HARNESS_USER_DATA: path.join(tmp, `userData-${attempt}`),
         HARNESS_DEMO: "1",
+        HARNESS_NO_EXTERNAL: "1",
         PI_OFFLINE: "1",
       },
       timeout: 10_000,

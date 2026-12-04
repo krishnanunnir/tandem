@@ -5,7 +5,7 @@ export const SETTINGS_TABS: [string, string, string][] = [
   ["mcp", "MCP servers", "server"],
   ["skills", "Skills", "book"],
   ["project", "Project", "folder"],
-  ["archived", "Archived", "archive"],
+  ["archived", "Settled", "check"],
   ["appearance", "Appearance", "palette"],
   ["shortcuts", "Shortcuts", "keyboard"],
 ];

@@ -145,8 +145,9 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
     if (sum) meta.push(<span key="s">{sum}</span>);
     if (t.ms) meta.push(<span key="m">{fmtDuration(t.ms)}</span>);
   }
+  const isEdit = t.name === "edit" || t.name === "write";
   return (
-    <div className={cx("tool", t.state, open && "open")}>
+    <div className={cx("tool", t.state, isEdit && "is-edit", open && "open")}>
       <span className="tool-node">
         <StatusGlyph tone={tone} pulse={tone === "warn"} />
       </span>
@@ -192,16 +193,70 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
   );
 });
 
-/** Split a turn's tools into runs, so consecutive shell commands can collapse into one line. */
+const EXPLORE_TOOLS = new Set(["read", "grep", "find", "ls"]);
+
+/** Split a turn's tools into runs, so consecutive shell commands or read-only explorations collapse into one line. */
 export function toolRuns(tools: ToolView[]): ToolView[][] {
   const runs: ToolView[][] = [];
   for (const t of tools) {
     const last = runs[runs.length - 1];
-    if (last && t.name === "bash" && last[0].name === "bash") last.push(t);
-    else runs.push([t]);
+    if (last && t.name === "bash" && last[0].name === "bash") {
+      last.push(t);
+    } else if (
+      last &&
+      EXPLORE_TOOLS.has(t.name) &&
+      EXPLORE_TOOLS.has(last[0].name) &&
+      t.state !== "waiting" &&
+      !t.isError &&
+      !last.some((x) => x.state === "waiting" || x.isError)
+    ) {
+      last.push(t);
+    } else {
+      runs.push([t]);
+    }
   }
   return runs;
 }
+
+export const isExploreRun = (run: ToolView[]) =>
+  run.length > 1 && run.every((t) => EXPLORE_TOOLS.has(t.name) && t.state !== "waiting" && !t.isError);
+
+/** "Explored 4 files · 2 searches": consecutive read-only steps collapsed into one calm pill. */
+export const ExploreGroup = memo(function ExploreGroup({ tools }: { tools: ToolView[] }) {
+  const [open, setOpen] = useState(false);
+  const running = tools.some((t) => t.state === "running");
+  const ms = tools.reduce((n, t) => n + (t.ms || 0), 0);
+  const files = tools.filter((t) => t.name === "read").length;
+  const searches = tools.filter((t) => t.name === "grep" || t.name === "find").length;
+  const lists = tools.filter((t) => t.name === "ls").length;
+  const parts: string[] = [];
+  if (files) parts.push(`${files} file${files > 1 ? "s" : ""}`);
+  if (searches) parts.push(`${searches} search${searches > 1 ? "es" : ""}`);
+  if (lists) parts.push(`${lists} folder${lists > 1 ? "s" : ""}`);
+  const summary = `${running ? "Exploring" : "Explored"} ${parts.join(" · ") || `${tools.length} steps`}`;
+  const tone: StatusTone = running ? "running" : "ok";
+  return (
+    <div className={cx("tool explore-group", running ? "running" : "ok", open && "open")}>
+      <span className="tool-node">
+        <StatusGlyph tone={tone} />
+      </span>
+      <button className="tool-head explore-pill" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span className="tool-name">{summary}</span>
+        <span className="tool-meta">
+          {!running && ms > 0 && <span>{fmtDuration(ms)}</span>}
+          <Icon name="chev" className="chev" />
+        </span>
+      </button>
+      {open && (
+        <div className="cmd-group-body">
+          {tools.map((t) => (
+            <ToolRow key={t.id} t={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
 
 /** "Ran N commands": consecutive bash calls as one row that expands to each command. */
 export const CommandGroup = memo(function CommandGroup({ tools }: { tools: ToolView[] }) {

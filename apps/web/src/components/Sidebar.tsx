@@ -3,14 +3,13 @@ import { Icon } from "../icons";
 import { act, newSession, openSession, openSettings, projectAct, renameSession, ui } from "../actions";
 import { app, toast, useApp, useProjectMeta } from "../store";
 import type { ProjectView } from "../store";
-import type { Project, Section, SessionInfo } from "../types";
+import type { Project, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
-import { cx, dayBucket, MOD, shortAgo, shortTitle, storage } from "../util";
+import { cx, MOD, shortAgo, shortTitle, storage } from "../util";
 import { askText, Popover } from "./common";
 import { composer } from "./composerApi";
 import { TitleInput } from "./Topbar";
-import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
-import { ApprovalChip, OrbitalSpinner, StatusGlyph } from "./Status";
+import { StatusGlyph } from "./Status";
 
 export async function openFolder() {
   let path: string | null = null;
@@ -26,155 +25,173 @@ export async function openFolder() {
   }
 }
 
-/** Last unfiltered session list per project, so switching projects shows the right list at once instead of the old one or a blank. */
-type Lists = { list: SessionInfo[]; sections: Section[]; more: boolean };
-const listCache = new Map<string, Lists>();
-/** Sessions per page; scrolling to the end of the list asks for the next one. */
-const PAGE = 100;
+type ProjSessions = { list: SessionInfo[]; archived: SessionInfo[] };
+const cache = new Map<string, ProjSessions>();
+const PAGE = 80;
 
-async function fetchLists(pid: string, query?: string, limit = PAGE): Promise<Lists> {
-  const [r, secs] = await Promise.all([
-    call<{ sessions: SessionInfo[]; more: boolean }>("sessions.list", { projectId: pid, query: query || undefined, limit }),
-    call<Section[]>("sections.list", { projectId: pid }).catch(() => []),
+async function fetchProjectSessions(pid: string, query?: string): Promise<ProjSessions> {
+  const [page, arch] = await Promise.all([
+    call<{ sessions: SessionInfo[]; more: boolean }>("sessions.list", { projectId: pid, query: query || undefined, limit: PAGE }),
+    query
+      ? Promise.resolve<SessionInfo[]>([])
+      : call<SessionInfo[]>("sessions.list", { projectId: pid, archived: true }).catch(() => []),
   ]);
-  return { list: Array.isArray(r?.sessions) ? r.sessions : [], more: !!r?.more, sections: Array.isArray(secs) ? secs : [] };
+  const list = Array.isArray(page?.sessions) ? page.sessions : [];
+  const archived = Array.isArray(arch) ? arch : [];
+  return { list, archived };
 }
 
-const shallowEq = (a: object, b: object) => {
-  const ka = Object.keys(a);
-  return ka.length === Object.keys(b).length && ka.every((k) => (a as any)[k] === (b as any)[k]);
-};
-/** Keep the previous objects for entries that did not change, so memoized rows skip re-rendering after a refetch. */
-function reuse<T extends object>(prev: T[], next: T[], key: (x: T) => string): T[] {
-  const old = new Map(prev.map((x) => [key(x), x]));
-  let same = prev.length === next.length;
-  const out = next.map((x, i) => {
-    const o = old.get(key(x));
-    const v = o && shallowEq(o, x) ? o : x;
-    if (v !== prev[i]) same = false;
-    return v;
-  });
-  return same ? prev : out;
+const TONES = ["indigo", "rose", "sage", "amber", "teal"] as const;
+type Tone = (typeof TONES)[number];
+
+/** Deterministic 2-letter folder monogram ("Harness" -> "HS", "my-project" -> "MP", "nova" -> "NA"). */
+function folderCode(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "PR";
+  const words = clean.split(/[\s._-]+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  if (clean.length === 1) return clean.toUpperCase();
+  return (clean[0] + clean[clean.length - 1]).toUpperCase();
 }
 
-function prefetch(pid: string) {
-  if (!listCache.has(pid)) fetchLists(pid).then((l) => !listCache.has(pid) && listCache.set(pid, l), () => {});
+function folderTone(key: string): Tone {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return TONES[h % TONES.length];
 }
 
-function ProjectRow({ p, active, status }: { p: Project; active: boolean; status?: { busy: boolean; approvals: number } }) {
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
+function fmtRelTime(ts?: number): string {
+  if (!ts) return "";
+  if (Date.now() - ts < 60_000) return "now";
+  return shortAgo(ts);
+}
+
+/** Live ticking seconds label ("Working 14s") for an active session. */
+function WorkingTimer({ since }: { since: number }) {
+  const [secs, setSecs] = useState(() => Math.max(0, Math.floor((Date.now() - since) / 1000)));
+  useEffect(() => {
+    const id = setInterval(() => setSecs(Math.max(0, Math.floor((Date.now() - since) / 1000))), 1000);
+    return () => clearInterval(id);
+  }, [since]);
   return (
-    <div className={cx("proj", active && "active")} onContextMenu={rowMenu(setMenu)}>
-      <button
-        className="proj-main"
-        onClick={() => {
-          app.activate(p.id);
-          requestAnimationFrame(() => composer.focus({ soft: true }));
-        }}
-        title={p.path}
-      >
-        <span className="proj-ic">{p.name.slice(0, 1).toUpperCase()}</span>
-        <span className="proj-name">{p.name}</span>
-        {p.pinned && <Icon name="pin" className="pin-ic" />}
-        {status?.approvals ? (
-          <ApprovalChip count={status.approvals} />
-        ) : status?.busy ? (
-          <OrbitalSpinner size="sm" label="Working" />
-        ) : null}
-      </button>
-      <button className="row-more" aria-label={`Project actions for ${p.name}`} onClick={(e) => setMenu(e.currentTarget)}>
-        <Icon name="more" />
-      </button>
-      {menu && (
-        <Popover anchor={menu} onClose={() => setMenu(null)} width={200} align="right" className="menu-pop">
-          <button
-            className="pop-i"
-            onClick={async () => {
-              setMenu(null);
-              const list = await act<Project[]>("projects.pin", { id: p.id, pinned: !p.pinned });
-              if (list) app.setProjects(list);
-            }}
-          >
-            <Icon name="pin" />
-            <span>{p.pinned ? "Unpin" : "Pin to top"}</span>
-          </button>
-          <button
-            className="pop-i danger"
-            onClick={async () => {
-              setMenu(null);
-              if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
-              const list = await act<Project[]>("projects.remove", { id: p.id });
-              if (list) app.setProjects(list);
-            }}
-          >
-            <Icon name="trash" />
-            <span>Remove from list</span>
-          </button>
-        </Popover>
-      )}
-    </div>
+    <span className="live-run">
+      <svg className="dash-ring" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeDasharray="4 3.5" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+      </svg>
+      <span className="mono">{secs > 0 ? `Working ${secs}s` : "Working"}</span>
+    </span>
   );
 }
 
-// Props are primitives or stable references so React.memo skips every row whose content did not change.
-const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approvals, interrupted, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; liveName?: string; active: boolean; busy?: boolean; approvals?: number; interrupted?: boolean; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
+interface UnifiedRow {
+  pid: string;
+  project: Project;
+  s: SessionInfo;
+  liveName?: string;
+  active: boolean;
+  busy: boolean;
+  approvals: number;
+  interrupted: boolean;
+  childId?: string;
+  settled: boolean;
+}
+
+const ThreadCard = memo(function ThreadCard({
+  row,
+  workingSince,
+  onOpen,
+  onFlag,
+}: {
+  row: UnifiedRow;
+  workingSince?: number;
+  onOpen: (pid: string, path: string) => void;
+  onFlag: (pid: string, path: string, f: { pinned?: boolean; archived?: boolean }) => void;
+}) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
-  const shownTitle = liveName || s.title;
-  const flag = async (f: { pinned?: boolean; archived?: boolean; section?: string | null }) => {
-    setMenu(null);
-    const list = await projectAct<SessionInfo[]>("session.flags", { path: s.path, limit: limit.current, ...f });
-    if (list) onChanged(list);
-  };
+  const { pid, project, s, liveName, active, busy, approvals, interrupted, childId, settled } = row;
+  const shownTitle = (liveName || s.title || "New session").replace(/^\s*↳\s*/, "");
+  const code = folderCode(project.name);
+  const tone = folderTone(project.id || project.name);
+
   return (
-    <div className={cx("sb-row", active && "active")} style={depth ? { paddingLeft: depth * 14 } : undefined} onContextMenu={rowMenu(setMenu)} {...(drag && !editing ? sessionDrag(s.path) : {})}>
+    <div
+      className={cx("sb-row", "t-wrap", active && "active")}
+      onContextMenu={(e) => {
+        const more = e.currentTarget.querySelector<HTMLElement>(".row-more");
+        if (!more) return;
+        e.preventDefault();
+        setMenu(more);
+      }}
+    >
       {editing ? (
-        <TitleInput
-          className="sb-rename"
-          initial={liveName || s.name || ""}
-          placeholder={shownTitle}
-          onDone={(v) => {
-            setEditing(false);
-            if (v && v !== (liveName || s.name || "")) renameSession(v, active ? undefined : s.path);
-            requestAnimationFrame(() => composer.focus({ soft: true }));
-          }}
-        />
+        <div className="t-edit-wrap">
+          <div className="t-meta">
+            <span className={cx("p-tag", tone)}>{code}</span>
+            <span className="p-name">{project.name}</span>
+          </div>
+          <TitleInput
+            className="sb-rename"
+            initial={liveName || s.name || ""}
+            placeholder={shownTitle}
+            onDone={(v) => {
+              setEditing(false);
+              if (v && v !== (liveName || s.name || "")) renameSession(v, active ? undefined : s.path, pid);
+              requestAnimationFrame(() => composer.focus({ soft: true }));
+            }}
+          />
+        </div>
       ) : (
-      <button
-        className={cx("sb-session", active && "active")}
-        onClick={(e) => {
-          if (e.detail <= 1) onOpen(s.path);
-        }}
-        onDoubleClick={() => setEditing(true)}
-        title={`${shownTitle}\nDouble-click to rename`}
-      >
-        {depth > 0 && <span className="child-ic">↳</span>}
-        <span className="st">{depth > 0 ? shownTitle.replace(/^\s*↳\s*/, "") : shownTitle}</span>
-        {approvals ? (
-          <span className="sb-st">
-            <ApprovalChip count={approvals} />
-          </span>
-        ) : busy ? (
-          <span className="sb-st">
-            <OrbitalSpinner size="sm" label="Working" />
-          </span>
-        ) : interrupted ? (
-          <span className="sb-st">
-            <StatusGlyph tone="paused" size="sm" title="Interrupted" />
-          </span>
-        ) : (
-          <span className="sb-time" title={childId ? "Open in its own session" : undefined}>
-            {shortAgo(s.modified || s.created)}
-          </span>
-        )}
-        {s.snippet && <span className="snip">{s.snippet}</span>}
-      </button>
+        <button
+          className={cx("sb-session", "t-card", active && "active")}
+          onClick={(e) => {
+            if (e.detail <= 1) onOpen(pid, s.path);
+          }}
+          onDoubleClick={() => setEditing(true)}
+          title={`${project.name} · ${shownTitle}\nDouble-click to rename`}
+        >
+          <div className="t-meta">
+            <span className={cx("p-tag", tone)}>{code}</span>
+            <span className="p-name">{project.name}</span>
+            {s.pinned && <Icon name="pin" className="t-pin" />}
+            <span className="t-right">
+              {approvals > 0 ? (
+                <span className="ap-pill">Approval{approvals > 1 ? ` · ${approvals}` : ""}</span>
+              ) : busy ? (
+                <WorkingTimer since={workingSince ?? Date.now()} />
+              ) : interrupted ? (
+                <StatusGlyph tone="paused" size="sm" title="Interrupted" />
+              ) : (
+                <span className="t-time mono">{fmtRelTime(s.modified || s.created)}</span>
+              )}
+            </span>
+          </div>
+          <div className="t-title st">{shownTitle}</div>
+          {s.snippet && <span className="snip">{s.snippet}</span>}
+        </button>
       )}
-      <button className="row-more" aria-label="Session actions" onClick={(e) => setMenu(e.currentTarget)}>
-        <Icon name="more" />
-      </button>
+      {!editing && (
+        <div className="t-acts">
+          {!busy && (
+            <button
+              className="t-act"
+              title={settled ? "Reopen thread" : "Settle thread"}
+              aria-label={settled ? "Reopen thread" : "Settle thread"}
+              onClick={(e) => {
+                e.stopPropagation();
+                onFlag(pid, s.path, { archived: !settled });
+              }}
+            >
+              <Icon name={settled ? "undo" : "check"} />
+            </button>
+          )}
+          <button className="t-act row-more" aria-label="Session actions" onClick={(e) => (e.stopPropagation(), setMenu(e.currentTarget))}>
+            <Icon name="more" />
+          </button>
+        </div>
+      )}
       {menu && (
-        <Popover anchor={menu} onClose={() => setMenu(null)} width={200} align="right" className="menu-pop">
+        <Popover anchor={menu} onClose={() => setMenu(null)} width={196} align="right" className="menu-pop">
           <button
             className="pop-i"
             onClick={() => {
@@ -185,55 +202,40 @@ const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approva
             <Icon name="edit" />
             <span>Rename</span>
           </button>
-          <button className="pop-i" onClick={() => flag({ pinned: !s.pinned })}>
+          <button
+            className="pop-i"
+            onClick={() => {
+              setMenu(null);
+              onFlag(pid, s.path, { pinned: !s.pinned });
+            }}
+          >
             <Icon name="pin" />
             <span>{s.pinned ? "Unpin" : "Pin"}</span>
           </button>
-          <button className="pop-i" onClick={() => flag({ archived: !s.archived })}>
-            <Icon name="archive" />
-            <span>{s.archived ? "Unarchive" : "Archive"}</span>
+          <button
+            className="pop-i"
+            onClick={() => {
+              setMenu(null);
+              onFlag(pid, s.path, { archived: !settled });
+            }}
+          >
+            <Icon name={settled ? "undo" : "check"} />
+            <span>{settled ? "Reopen" : "Settle"}</span>
           </button>
-          {sections && (
+          {childId && (
             <>
               <div className="pop-sep" />
-              {sections
-                .filter((x) => x.id !== s.section)
-                .map((x) => (
-                  <button key={x.id} className="pop-i" onClick={() => flag({ section: x.id })}>
-                    <Icon name="layers" />
-                    <span>Move to {x.name}</span>
-                  </button>
-                ))}
-              {sections.some((x) => x.id === s.section) && (
-                <button className="pop-i" onClick={() => flag({ section: null })}>
-                  <Icon name="x" />
-                  <span>Remove from section</span>
-                </button>
-              )}
               <button
-                className="pop-i"
-                onClick={async () => {
+                className="pop-i danger"
+                onClick={() => {
                   setMenu(null);
-                  const id = (await newSection())?.at(-1)?.id;
-                  if (id) flag({ section: id });
+                  act("children.stop", { id: childId }, "Session stopped");
                 }}
               >
-                <Icon name="plus" />
-                <span>Move to new section…</span>
+                <Icon name="stop" />
+                <span>Stop session</span>
               </button>
             </>
-          )}
-          {childId && (
-            <button
-              className="pop-i danger"
-              onClick={() => {
-                setMenu(null);
-                act("children.stop", { id: childId }, "Session stopped");
-              }}
-            >
-              <Icon name="stop" />
-              <span>Stop session</span>
-            </button>
           )}
         </Popover>
       )}
@@ -241,283 +243,146 @@ const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approva
   );
 });
 
-/** `pid` is the project whose sessions are listed; `view` is the open view, which is a live child session's own view while one is open. */
-function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
-  // Refetch when the project's list changes, even while a child's view is open (the child's own changes come through `view`).
+/** Subscribes to one project's session list and pushes updates up to the unified feed. */
+function ProjectDataLoader({
+  pid,
+  query,
+  activeViewVersion,
+  onData,
+}: {
+  pid: string;
+  query: string;
+  activeViewVersion: number;
+  onData: (pid: string, data: ProjSessions) => void;
+}) {
   const ps = app.project(pid);
   const projVersion = useSyncExternalStore(ps.subscribe, () => ps.getSnapshot().sessionsVersion);
-  const [list, setListState] = useState<SessionInfo[]>(() => listCache.get(pid)?.list ?? []);
-  const [sections, setSectionsState] = useState<Section[]>(() => listCache.get(pid)?.sections ?? []);
-  // False until this project's list has arrived once; hides the empty text and the draft row meanwhile.
-  const [ready, setReady] = useState(() => listCache.has(pid));
-  const [closed, setClosed] = useState<string[]>(() => storage.get("sidebar.closedSections", []));
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(PAGE);
-  // A ref, so a new page does not re-render every memoized row.
-  const limitRef = useRef(limit);
-  limitRef.current = limit;
-  const [more, setMore] = useState(() => listCache.get(pid)?.more ?? false);
-  // Optimistic highlight: the clicked row turns active at once, before session.open returns.
-  const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
-  const cur = view.state?.sessionFile;
-  // session.open landed (or another switch did): the store's sessionFile takes over.
-  if (pending && pending.from !== cur) setPending(null);
-  const opening = !!pending && pending.from === cur;
-  const activePath = opening ? pending!.path : cur;
-  const { children, status } = useApp();
-  // The project's own session; while a child or side session is open it is not `view`, but its row still shows its state.
-  const own = useProjectMeta(pid);
-
-  // Search results are not cached: the cache holds the unfiltered list.
   const fetched = useRef(false);
-  const setList = useCallback(
-    (next: SessionInfo[]) => {
-      const c = listCache.get(pid);
-      if (c && !query) listCache.set(pid, { ...c, list: next });
-      setListState((prev) => reuse(prev, next, (s) => s.path));
-    },
-    [pid, query],
-  );
-  const setSections = useCallback(
-    (next: Section[]) => {
-      const c = listCache.get(pid);
-      if (c) listCache.set(pid, { ...c, sections: next });
-      setSectionsState((prev) => reuse(prev, next, (x) => x.id));
-    },
-    [pid],
-  );
-  // A pin or move answers with the unfiltered list; during a search keep the results, and sessions_changed refetches them.
-  const onFlagged = useCallback((next: SessionInfo[]) => !query && setList(next), [query, setList]);
-  const onOpen = useCallback((path: string) => {
-    setPending({ path, from: app.active?.getSnapshot().state?.sessionFile });
-    openSession(path).then((ok) => !ok && setPending(null), () => setPending(null));
-  }, []);
 
   useEffect(() => {
-    if (!pid) return;
     let cancelled = false;
     const q = query.trim();
-    // An uncached project loads at once; refreshes after sessions_changed are coalesced, and they no longer re-render unchanged rows.
     const t = setTimeout(
       async () => {
         try {
-          const l = await fetchLists(pid, q, limit);
+          const data = await fetchProjectSessions(pid, q);
           if (cancelled) return;
-          if (!q) listCache.set(pid, l);
-          setSections(l.sections);
-          setList(l.list);
-          setMore(l.more);
+          if (!q) cache.set(pid, data);
+          onData(pid, data);
         } catch {
-          if (!cancelled && !listCache.has(pid)) setList([]);
+          if (!cancelled && !cache.has(pid)) onData(pid, { list: [], archived: [] });
         }
-        if (!cancelled) setReady(true);
       },
-      q ? 200 : fetched.current ? 120 : 0,
+      q ? 180 : fetched.current ? 120 : 0,
     );
     fetched.current = true;
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [pid, query, limit, projVersion, view.sessionsVersion]);
-  // Load the next page when the end of the list scrolls into view. A search goes further back only on a click.
-  const sentinel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !more || query) return;
-    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && setLimit((l) => l + PAGE));
-    io.observe(el);
-    return () => io.disconnect();
-  }, [more, list, query]);
+  }, [pid, query, projVersion, activeViewVersion, onData]);
 
-  const { rows, pinRows, secRows } = useMemo(() => {
-    // Subagent transcripts belong to their parent's Agents panel, like Claude; only child sessions get sidebar rows.
-    const visible = list.filter((s) => s.messages > 0 && (s.kind !== "agent" || s.path === activePath));
-    // Archived sessions live in Settings → Archived; only the open one stays visible here.
-    const shown = visible.filter((s) => !s.archived || s.path === activePath);
-    const byPath = new Map(shown.map((s) => [s.path, s]));
-    const children = new Map<string, SessionInfo[]>();
-    const roots: SessionInfo[] = [];
-    for (const s of shown) {
-      if (s.parent && byPath.has(s.parent) && s.parent !== s.path) {
-        const arr = children.get(s.parent) ?? [];
-        arr.push(s);
-        children.set(s.parent, arr);
-      } else roots.push(s);
-    }
-    type Row = { kind: "h"; label: string } | { kind: "s"; s: SessionInfo; depth: number };
-    const rows: Row[] = [];
-    // Children render under their parent, so they move with it.
-    const walk = (s: SessionInfo, depth: number, seen: Set<string>, out = rows) => {
-      if (seen.has(s.path)) return;
-      seen.add(s.path);
-      out.push({ kind: "s", s, depth });
-      for (const c of children.get(s.path) ?? []) walk(c, Math.min(depth + 1, 3), seen, out);
-    };
-    const seen = new Set<string>();
-    const pinRows: Row[] = [];
-    if (!query) for (const s of roots) if (s.pinned) walk(s, 0, seen, pinRows);
-    const secRows = new Map<string, Row[]>(sections.map((x) => [x.id, []]));
-    for (const s of roots) if (!query && !s.pinned && !s.archived && s.section && secRows.has(s.section)) walk(s, 0, seen, secRows.get(s.section));
-    let last = "";
-    for (const s of roots) {
-      if (seen.has(s.path) || (s.pinned && !query)) continue;
-      const b = query ? "Results" : s.archived ? "Archived" : dayBucket(s.modified || s.created || 0);
-      if (b !== last) rows.push({ kind: "h", label: b }), (last = b);
-      walk(s, 0, seen);
-    }
-    return { rows, pinRows, secRows };
-  }, [list, sections, activePath, query]);
+  return null;
+}
 
-  const toggle = (id: string) =>
-    setClosed((c) => {
-      const next = c.includes(id) ? c.filter((x) => x !== id) : [...c, id];
-      storage.set("sidebar.closedSections", next);
-      return next;
-    });
-  const renderRow = (r: (typeof rows)[number]) => {
-    if (r.kind === "h")
-      return (
-        <div key={"h" + r.label} className="sb-group">
-          {r.label}
-        </div>
-      );
-    const c = children.find((x) => x.sessionFile === r.s.path);
-    const here = !c && r.s.path === own.state?.sessionFile;
-    // Overlay live in-memory name immediately so auto-naming & renames show with zero latency.
-    const liveName =
-      r.s.path === cur && view.state?.name
-        ? view.state.name
-        : here && own.state?.name
-          ? own.state.name
-          : c && c.title && c.title !== "Session"
-            ? c.title
-            : undefined;
-    const isInterrupted = r.s.path === cur ? !!view.state?.interrupted : here ? !!own.state?.interrupted : false;
-    return (
-      <SessionRow
-        key={r.s.path}
-        s={r.s}
-        liveName={liveName}
-        active={r.s.path === activePath}
-        busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && own.busy}
-        approvals={c ? status[c.id]?.approvals ?? 0 : here ? own.approvals.length : 0}
-        interrupted={isInterrupted}
-        childId={c?.id}
-        depth={r.depth}
-        onChanged={onFlagged}
-        onOpen={onOpen}
-        sections={r.depth ? undefined : sections}
-        drag={!r.depth && !query}
-        limit={limitRef}
-      />
-    );
-  };
-  const zone = { sections, onMoved: onFlagged, onSections: setSections, limit };
-  // While a session is dragged, show the Pinned drop zone even when nothing is pinned yet.
-  const [dragging, setDragging] = useState(false);
-  useEffect(() => {
-    const start = (e: DragEvent) => e.dataTransfer?.types.includes(SESSION_MIME) && setDragging(true);
-    const end = () => setDragging(false);
-    window.addEventListener("dragstart", start);
-    window.addEventListener("dragend", end);
-    window.addEventListener("drop", end);
-    return () => {
-      window.removeEventListener("dragstart", start);
-      window.removeEventListener("dragend", end);
-      window.removeEventListener("drop", end);
-    };
-  }, []);
-
-  // Like Claude Code, a new session only appears once the first message is sent. pi writes its file after the
-  // first reply, so until then show a crisp 4-5 word title for it.
-  const starting =
-    ready && !query && !opening && view.firstUserText && !list.some((s) => s.path === cur)
-      ? view.state?.name || shortTitle(view.firstUserText) || "New session"
-      : "";
-
+function FoldersPopover({
+  anchor,
+  projects,
+  activeProjectId,
+  filterPid,
+  onFilter,
+  onClose,
+}: {
+  anchor: HTMLElement;
+  projects: Project[];
+  activeProjectId: string | null;
+  filterPid: string | null;
+  onFilter: (pid: string | null) => void;
+  onClose: () => void;
+}) {
   return (
-    <>
-      <div className="sb-search">
-        <Icon name="search" />
-        <input
-          value={query}
-          onChange={(e) => (setQuery(e.target.value), setLimit(PAGE))}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              if (query) (setQuery(""), setLimit(PAGE));
-              else (e.currentTarget.blur(), composer.focus());
-            }
+    <Popover anchor={anchor} onClose={onClose} width={250} align="left" className="menu-pop">
+      <div className="pop-h">Folders</div>
+      {projects.length > 1 && (
+        <button
+          className={cx("pop-i", !filterPid && "sel")}
+          onClick={() => {
+            onFilter(null);
+            onClose();
           }}
-          placeholder="Search sessions"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label="Search sessions"
-        />
-        {query && (
-          <button className="clear" onClick={() => (setQuery(""), setLimit(PAGE))} aria-label="Clear search">
-            <Icon name="x" />
-          </button>
-        )}
-      </div>
-      <div className="sb-sessions">
-        {!query && (pinRows.length > 0 || dragging) && (
-          <Zone section={null} pinned {...zone}>
-            <div className="sb-group">Pinned</div>
-            {pinRows.length ? pinRows.map(renderRow) : <div className="sb-drop-hint">Drag here to pin</div>}
-          </Zone>
-        )}
-        {!query &&
-          sections.map((sec) => {
-            const r = secRows.get(sec.id) ?? [];
-            const open = !closed.includes(sec.id);
-            return (
-              <Zone key={sec.id} section={sec} {...zone}>
-                <SectionHeader sec={sec} sections={sections} count={r.filter((x) => x.kind === "s" && !x.depth).length} open={open} onToggle={() => toggle(sec.id)} onSections={setSections} />
-                {open && (r.length ? r.map(renderRow) : <div className="sb-drop-hint">Drag sessions here</div>)}
-              </Zone>
-            );
-          })}
-        <Zone section={null} className={cx("dates", sections.length > 0 && !query && "has-sections")} {...zone}>
-          {starting && (
-            <div className="sb-row active">
-              <div className="sb-session active">
-                <span className="st">{starting}</span>
-                {view.busy && (
-                  <span className="sb-st">
-                    <OrbitalSpinner size="sm" label="Working" />
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-          {rows.length === 0 && !pinRows.length && !starting && (!sections.length || query) && ready && <div className="sb-empty">{query ? (more ? `No matches in the ${limit} newest sessions` : "No matching sessions") : "Your sessions will appear here"}</div>}
-          {rows.map(renderRow)}
-          {more && ready && (
-            <button ref={sentinel} className="sb-item subtle" onClick={() => setLimit((l) => l + PAGE)}>
-              {query ? "Search older sessions" : "Show more"}
+        >
+          {!filterPid ? <Icon name="check" className="ck" /> : <span className="sp" />}
+          <span className="txt">All folders</span>
+          <span className="sub mono">{projects.length}</span>
+        </button>
+      )}
+      {projects.map((p) => {
+        const code = folderCode(p.name);
+        const tone = folderTone(p.id || p.name);
+        const isFiltered = filterPid === p.id;
+        return (
+          <div key={p.id} className="pop-folder-row">
+            <button
+              className={cx("pop-i", (isFiltered || (!filterPid && p.id === activeProjectId && projects.length === 1)) && "sel")}
+              title={p.path}
+              onClick={() => {
+                if (projects.length > 1) onFilter(isFiltered ? null : p.id);
+                app.activate(p.id);
+                onClose();
+              }}
+            >
+              <span className={cx("p-tag", tone)}>{code}</span>
+              <span className="txt">{p.name}</span>
+              {p.id === activeProjectId && <span className="sub">active</span>}
             </button>
-          )}
-        </Zone>
-      </div>
-    </>
+            <button
+              className="icon-btn xs"
+              title={`New session in ${p.name}`}
+              aria-label={`New session in ${p.name}`}
+              onClick={() => {
+                onClose();
+                void newSession(p.id);
+              }}
+            >
+              <Icon name="plus" />
+            </button>
+            <button
+              className="icon-btn xs"
+              title={`Remove ${p.name} from Tandem`}
+              aria-label={`Remove ${p.name}`}
+              onClick={async () => {
+                onClose();
+                if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
+                if (filterPid === p.id) onFilter(null);
+                const list = await act<Project[]>("projects.remove", { id: p.id });
+                if (list) app.setProjects(list);
+              }}
+            >
+              <Icon name="trash" />
+            </button>
+          </div>
+        );
+      })}
+      <div className="pop-sep" />
+      <button
+        className="pop-i"
+        onClick={() => {
+          onClose();
+          void openFolder();
+        }}
+      >
+        <Icon name="folderPlus" />
+        <span className="txt">Open folder…</span>
+        <span className="sub mono">{MOD}O</span>
+      </button>
+    </Popover>
   );
 }
 
-/** Right-click a row to open the same menu as its "…" button. */
-const rowMenu = (open: (el: HTMLElement) => void) => (e: React.MouseEvent<HTMLElement>) => {
-  const more = e.currentTarget.querySelector<HTMLElement>(".row-more");
-  if (!more) return;
-  e.preventDefault();
-  open(more);
-};
-
-const SB_DEFAULT = 272;
-const sbClamp = (w: number) => Math.round(Math.min(480, Math.max(200, w)));
+const SB_DEFAULT = 276;
+const sbClamp = (w: number) => Math.round(Math.min(480, Math.max(220, w)));
 
 export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: () => void }) {
-  // Resizable: the width is written straight to the CSS variable while dragging (no re-render per move), saved on release.
   const [width, setWidth] = useState(() => sbClamp(storage.get("sidebarWidth", SB_DEFAULT)));
   const aside = useRef<HTMLElement>(null);
   const drag = useRef<{ x: number; w: number; cur: number } | null>(null);
@@ -539,89 +404,347 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     setWidth(w);
     storage.set("sidebarWidth", w);
   };
+
   const { projects, activeId, status, children } = useApp();
   const projectActive = app.projectOf(activeId);
-  // A project's dot and badge cover its live child sessions too.
-  const projStatus = (id: string) => {
-    const all = [status[id], ...children.filter((c) => c.parentId === id).map((c) => status[c.id])].filter(Boolean);
-    return all.length ? { busy: all.some((s) => s!.busy), approvals: all.reduce((n, s) => n + s!.approvals, 0) } : undefined;
-  };
-  const [projOpen, setProjOpen] = useState(true);
-  // Warm only the top few projects after initial paint instead of bursting 2*N RPCs on startup.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      projects.slice(0, 3).forEach((p) => {
-        if (p.id !== projectActive) prefetch(p.id);
-      });
-    }, 350);
-    return () => clearTimeout(t);
-  }, [projects, projectActive]);
+  const ownActive = useProjectMeta(projectActive);
+  const [query, setQuery] = useState("");
+  const [filterPid, setFilterPid] = useState<string | null>(null);
+  const [workingOpen, setWorkingOpen] = useState(true);
+  const [settledOpen, setSettledOpen] = useState(false);
+  const [foldersAnchor, setFoldersAnchor] = useState<HTMLElement | null>(null);
+  const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
+
+  const cur = view.state?.sessionFile;
+  if (pending && pending.from !== cur) setPending(null);
+  const opening = !!pending && pending.from === cur;
+  const activePath = opening ? pending!.path : cur;
+
+  // Store loaded session data per project.
+  const [byProj, setByProj] = useState<Record<string, ProjSessions>>(() => {
+    const init: Record<string, ProjSessions> = {};
+    for (const [k, v] of cache) init[k] = v;
+    return init;
+  });
+
+  const onProjData = useCallback((pid: string, data: ProjSessions) => {
+    setByProj((prev) => ({ ...prev, [pid]: data }));
+  }, []);
+
+  // Track start timestamps for busy sessions so "Working 26s" ticks smoothly.
+  const workingSinceRef = useRef<Map<string, number>>(new Map());
+
+  const onOpen = useCallback((pid: string, path: string) => {
+    setPending({ path, from: app.active?.getSnapshot().state?.sessionFile });
+    openSession(path, pid).then((ok) => !ok && setPending(null), () => setPending(null));
+  }, []);
+
+  const onFlag = useCallback(async (pid: string, path: string, f: { pinned?: boolean; archived?: boolean }) => {
+    const updated = await projectAct<SessionInfo[]>(
+      "session.flags",
+      { path, limit: PAGE, ...f },
+      f.archived === true ? "Settled" : f.archived === false ? "Reopened" : undefined,
+      pid,
+    );
+    if (updated) {
+      app.project(pid).bumpSessions();
+      const fresh = await fetchProjectSessions(pid, query.trim()).catch(() => null);
+      if (fresh) {
+        if (!query.trim()) cache.set(pid, fresh);
+        setByProj((prev) => ({ ...prev, [pid]: fresh }));
+      }
+    }
+  }, [query]);
+
+  const trackedProjects = useMemo(() => projects.slice(0, 12), [projects]);
+
+  const { activeFeed, workingFeed, settledFeed, startingRow } = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const seenPaths = new Set<string>();
+    const activeFeed: UnifiedRow[] = [];
+    const workingFeed: UnifiedRow[] = [];
+    const settledFeed: UnifiedRow[] = [];
+
+    for (const p of trackedProjects) {
+      if (filterPid && p.id !== filterPid) continue;
+      const data = byProj[p.id];
+      if (!data) continue;
+      const psSnap = app.project(p.id).getSnapshot();
+      const ownSessionFile = p.id === projectActive ? ownActive.state?.sessionFile : psSnap.state?.sessionFile;
+      const ownName = p.id === projectActive ? ownActive.state?.name : psSnap.state?.name;
+      const ownBusy = p.id === projectActive ? ownActive.busy : !!status[p.id]?.busy || psSnap.busy;
+      const ownApprovals = p.id === projectActive ? ownActive.approvals.length : status[p.id]?.approvals ?? psSnap.approvals.length;
+      const ownInterrupted = p.id === projectActive ? !!ownActive.state?.interrupted : !!psSnap.state?.interrupted;
+
+      const combined = [...data.list, ...data.archived];
+      for (const s of combined) {
+        if (seenPaths.has(s.path)) continue;
+        if (s.messages <= 0) continue;
+        if (s.kind === "agent" && s.path !== activePath) continue;
+        seenPaths.add(s.path);
+
+        const c = children.find((x) => x.sessionFile === s.path);
+        const here = !c && s.path === ownSessionFile;
+        const isCurrent = p.id === projectActive && s.path === activePath;
+        const liveName =
+          isCurrent && view.state?.name
+            ? view.state.name
+            : here && ownName
+              ? ownName
+              : c && c.title && c.title !== "Session"
+                ? c.title
+                : undefined;
+
+        const busy = c ? !!status[c.id]?.busy || c.status === "busy" : here && ownBusy;
+        const approvals = c ? status[c.id]?.approvals ?? 0 : here ? ownApprovals : 0;
+        const interrupted = isCurrent ? !!view.state?.interrupted : here ? ownInterrupted : false;
+        const settled = !!s.archived;
+
+        if (q) {
+          const hay = `${p.name} ${liveName || s.title} ${s.snippet || ""}`.toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+
+        const row: UnifiedRow = {
+          pid: p.id,
+          project: p,
+          s,
+          liveName,
+          active: isCurrent,
+          busy,
+          approvals,
+          interrupted,
+          childId: c?.id,
+          settled,
+        };
+
+        if (busy || approvals > 0) {
+          if (!workingSinceRef.current.has(s.path)) workingSinceRef.current.set(s.path, Date.now());
+          workingFeed.push(row);
+        } else {
+          workingSinceRef.current.delete(s.path);
+          if (settled && !q) settledFeed.push(row);
+          else activeFeed.push(row);
+        }
+      }
+    }
+
+    const byRecency = (a: UnifiedRow, b: UnifiedRow) =>
+      Number(!!b.s.pinned) - Number(!!a.s.pinned) ||
+      (b.s.modified || b.s.created || 0) - (a.s.modified || a.s.created || 0);
+
+    activeFeed.sort(byRecency);
+    workingFeed.sort((a, b) => b.approvals - a.approvals || (b.s.modified || 0) - (a.s.modified || 0));
+    settledFeed.sort((a, b) => (b.s.modified || b.s.created || 0) - (a.s.modified || a.s.created || 0));
+
+    // Draft row for a brand-new session before its transcript file lands on disk.
+    let startingRow: { project: Project; title: string; busy: boolean } | null = null;
+    if (!q && !opening && view.firstUserText && projectActive && (!cur || !seenPaths.has(cur))) {
+      const proj = projects.find((x) => x.id === projectActive);
+      if (proj && (!filterPid || filterPid === proj.id)) {
+        startingRow = {
+          project: proj,
+          title: view.state?.name || shortTitle(view.firstUserText) || "New session",
+          busy: view.busy,
+        };
+      }
+    }
+
+    return { activeFeed, workingFeed, settledFeed, startingRow };
+  }, [trackedProjects, byProj, filterPid, query, projectActive, ownActive, status, children, activePath, view, opening, cur, projects]);
+
+  const filterProject = filterPid ? projects.find((p) => p.id === filterPid) : null;
+  const activeProjectObj = projectActive ? projects.find((p) => p.id === projectActive) : null;
+
   return (
-    <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Projects and sessions">
-      <div className="sb-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={() => (setWidth(SB_DEFAULT), storage.set("sidebarWidth", SB_DEFAULT))} title="Drag to resize" />
+    <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Threads">
+      {trackedProjects.map((p) => (
+        <ProjectDataLoader
+          key={p.id}
+          pid={p.id}
+          query={query}
+          activeViewVersion={p.id === projectActive ? view.sessionsVersion : 0}
+          onData={onProjData}
+        />
+      ))}
+      <div
+        className="sb-resize"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onDoubleClick={() => (setWidth(SB_DEFAULT), storage.set("sidebarWidth", SB_DEFAULT))}
+        title="Drag to resize"
+      />
       <div className="sb-top">
-        <div className="brand">
-          <span className="mark-tile">
-            <Icon name="spark" className="spark" />
-          </span>
-          Tandem
-        </div>
-        <div className="grow" />
-        <button className="icon-btn" onClick={() => ui({ t: "palette" })} title={`Command palette (${MOD}K)`} aria-label="Command palette">
-          <Icon name="command" />
-        </button>
-        <button className="icon-btn" onClick={onCollapse} title={`Close sidebar (${MOD}B)`} aria-label="Close sidebar">
-          <Icon name="panel" />
-        </button>
-      </div>
-      <div className="sb-actions">
-        <button className="sb-item primary" onClick={() => newSession()}>
-          <span className="plus">
-            <Icon name="plus" />
-          </span>
-          New session<span className="kbd">{MOD}⇧O</span>
-        </button>
-      </div>
-      <div className="sb-scroll">
-        <div className="sb-section">
-          <button className="sb-sec-h" onClick={() => setProjOpen((o) => !o)} aria-expanded={projOpen}>
-            <Icon name="chev" className={cx("chev", projOpen && "open")} />
-            Projects
-          </button>
-          <button className="icon-btn sm" title="Open folder…" aria-label="Open folder" onClick={openFolder}>
-            <Icon name="folderPlus" />
-          </button>
-        </div>
-        {projOpen && (
-          <div className="proj-list">
-            {projects.map((p) => (
-              <ProjectRow key={p.id} p={p} active={p.id === projectActive} status={projStatus(p.id)} />
-            ))}
-            {projects.length === 0 && (
-              <button className="sb-item subtle" onClick={openFolder}>
-                <Icon name="folderPlus" /> Open a project folder…
-              </button>
-            )}
-          </div>
-        )}
-        <div className="sb-section">
-          <span className="sb-sec-h static">Sessions</span>
-          {view.id && (
-            <button className="icon-btn sm" title="New section" aria-label="New section" onClick={newSection}>
-              <Icon name="plus" />
+        <div className="sb-srch-inline">
+          <Icon name="search" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (query) setQuery("");
+                else (e.currentTarget.blur(), composer.focus());
+              }
+            }}
+            placeholder="Search"
+            autoComplete="off"
+            spellCheck={false}
+            aria-label="Search threads"
+          />
+          {query && (
+            <button className="clear" onClick={() => setQuery("")} aria-label="Clear search">
+              <Icon name="x" />
             </button>
           )}
         </div>
-        {/* Keyed by project (a child session's parent, so opening a child doesn't remount and blank the list): each one starts from
-            its cached list, and a late reply for the previous project can't land in this one. */}
-        {projectActive && <Sessions key={projectActive} pid={projectActive} view={view} />}
-      </div>
-      <div className="sb-foot">
-        <button className="foot-btn" onClick={() => openSettings()} title={`Settings (${MOD},)`}>
-          <Icon name="settings" /> Settings <span className="kbd">{MOD},</span>
+        <button className="icon-btn sm" onClick={onCollapse} title={`Close sidebar (${MOD}B)`} aria-label="Close sidebar">
+          <Icon name="panel" />
+        </button>
+        <button
+          className="icon-btn sm sb-item primary"
+          onClick={() => void newSession(filterPid ?? undefined)}
+          title={`New session${filterProject ? ` in ${filterProject.name}` : ""} (${MOD}N)`}
+          aria-label="New session"
+        >
+          <Icon name="edit" />
         </button>
       </div>
+
+      {filterProject && (
+        <div className="sb-filter-bar">
+          <span className={cx("p-tag", folderTone(filterProject.id || filterProject.name))}>{folderCode(filterProject.name)}</span>
+          <span className="grow">{filterProject.name}</span>
+          <button className="link" onClick={() => setFilterPid(null)}>Show all</button>
+        </div>
+      )}
+
+      <div className="sb-feed">
+        {startingRow && (
+          <div className="sb-row t-wrap active">
+            <div className="sb-session t-card active">
+              <div className="t-meta">
+                <span className={cx("p-tag", folderTone(startingRow.project.id || startingRow.project.name))}>
+                  {folderCode(startingRow.project.name)}
+                </span>
+                <span className="p-name">{startingRow.project.name}</span>
+                <span className="t-right">
+                  {startingRow.busy ? <WorkingTimer since={Date.now()} /> : <span className="t-time mono">now</span>}
+                </span>
+              </div>
+              <div className="t-title st">{startingRow.title}</div>
+            </div>
+          </div>
+        )}
+        {activeFeed.map((row) => (
+          <ThreadCard
+            key={row.s.path}
+            row={row}
+            workingSince={workingSinceRef.current.get(row.s.path)}
+            onOpen={onOpen}
+            onFlag={onFlag}
+          />
+        ))}
+        {projects.length === 0 && (
+          <div className="sb-empty-card">
+            <p>No folders open yet.</p>
+            <button className="btn-sm" onClick={openFolder}>
+              <Icon name="folderPlus" /> Open folder…
+            </button>
+          </div>
+        )}
+        {projects.length > 0 && !activeFeed.length && !startingRow && !workingFeed.length && (
+          <div className="sb-empty">
+            {query ? "No matching threads" : settledFeed.length ? "All caught up" : "Your threads will appear here"}
+          </div>
+        )}
+      </div>
+
+      {(workingFeed.length > 0 || settledFeed.length > 0) && (
+        <div className="sb-drawers">
+          {workingFeed.length > 0 && (
+            <div className="sb-drawer">
+              <button className={cx("drawer-hd", workingOpen && "open")} onClick={() => setWorkingOpen((o) => !o)} aria-expanded={workingOpen}>
+                <span>Working</span>
+                <span className="drawer-cnt mono">{workingFeed.length}</span>
+                <Icon name="chev" className="drawer-chev" />
+              </button>
+              {workingOpen && (
+                <div className="drawer-list">
+                  {workingFeed.map((row) => (
+                    <ThreadCard
+                      key={row.s.path}
+                      row={row}
+                      workingSince={workingSinceRef.current.get(row.s.path)}
+                      onOpen={onOpen}
+                      onFlag={onFlag}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {settledFeed.length > 0 && (
+            <div className="sb-drawer">
+              <button className={cx("drawer-hd", settledOpen && "open")} onClick={() => setSettledOpen((o) => !o)} aria-expanded={settledOpen}>
+                <span>Settled</span>
+                <span className="drawer-cnt mono">{settledFeed.length}</span>
+                <Icon name="chev" className="drawer-chev" />
+              </button>
+              {settledOpen && (
+                <div className="drawer-list settled">
+                  {settledFeed.map((row) => (
+                    <ThreadCard
+                      key={row.s.path}
+                      row={row}
+                      onOpen={onOpen}
+                      onFlag={onFlag}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="sb-foot">
+        <button className="icon-btn sm" onClick={() => openSettings()} title={`Settings (${MOD},)`} aria-label="Settings">
+          <Icon name="settings" />
+        </button>
+        <button className="icon-btn sm" onClick={openFolder} title={`Open project folder (${MOD}O)`} aria-label="Open folder">
+          <Icon name="folderPlus" />
+        </button>
+        <button className="icon-btn sm" onClick={() => ui({ t: "palette" })} title={`Command palette (${MOD}K)`} aria-label="Command palette">
+          <Icon name="command" />
+        </button>
+        <div className="grow" />
+        {projects.length > 0 && (
+          <button
+            className={cx("sb-folders-btn", !!foldersAnchor && "on")}
+            onClick={(e) => setFoldersAnchor((a) => (a ? null : e.currentTarget))}
+            title="Switch or filter folders"
+            aria-expanded={!!foldersAnchor}
+          >
+            <span className="mono">{projects.length === 1 ? activeProjectObj?.name || "1 folder" : `${projects.length} folders`}</span>
+            <Icon name="chevdown" className="chev-xs" />
+          </button>
+        )}
+      </div>
+
+      {foldersAnchor && (
+        <FoldersPopover
+          anchor={foldersAnchor}
+          projects={projects}
+          activeProjectId={projectActive}
+          filterPid={filterPid}
+          onFilter={setFilterPid}
+          onClose={() => setFoldersAnchor(null)}
+        />
+      )}
     </aside>
   );
 }
-

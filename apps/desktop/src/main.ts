@@ -321,14 +321,14 @@ function hardenContents() {
       if (!isOurUrl(url)) {
         ev.preventDefault();
         const ext = externalUrl(url);
-        if (ext) void shell.openExternal(ext); // http(s) and mailto, same as harness:openExternal
+        if (ext && !process.env.HARNESS_NO_EXTERNAL) void shell.openExternal(ext); // http(s) and mailto, same as harness:openExternal
       }
     });
     contents.on("will-redirect", (ev, url) => !isOurUrl(url) && ev.preventDefault());
     contents.on("will-attach-webview", (ev) => ev.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
       const ext = externalUrl(url);
-      if (ext) void shell.openExternal(ext); // http(s) and mailto, same as harness:openExternal
+      if (ext && !process.env.HARNESS_NO_EXTERNAL) void shell.openExternal(ext); // http(s) and mailto, same as harness:openExternal
       return { action: "deny" };
     });
   });

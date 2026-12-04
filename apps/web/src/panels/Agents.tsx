@@ -92,9 +92,10 @@ export default function Agents({ view }: { view: ProjectView }) {
               )}
             </div>
             <div className="ag-progress">
-              {done > 0 && <span className="seg-ok" style={{ width: `${(done / total) * 100}%` }} />}
-              {running > 0 && <span className="seg-run" style={{ width: `${(running / total) * 100}%` }} />}
-              {failed > 0 && <span className="seg-err" style={{ width: `${(failed / total) * 100}%` }} />}
+              {done > 0 && <span className="seg-ok" style={{ flex: done }} />}
+              {running > 0 && <span className="seg-run" style={{ flex: running }} />}
+              {failed > 0 && <span className="seg-err" style={{ flex: failed }} />}
+              {total - done - running - failed > 0 && <span className="seg-rem" style={{ flex: total - done - running - failed }} />}
             </div>
             {workers.map((w) => (
               <AgentRow key={w.key} a={w} />

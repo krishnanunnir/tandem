@@ -10,7 +10,7 @@ import { act, approve, openSettings, sendText, setMode, ui } from "../actions";
 import { copyText, cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
 import { composer } from "./composerApi";
-import { CommandGroup, ToolRow, toolRuns } from "./Tools";
+import { CommandGroup, ExploreGroup, isExploreRun, ToolRow, toolRuns } from "./Tools";
 import { activitySummary, blocks } from "../steps";
 import type { Step } from "../steps";
 import { ApprovalCard } from "./Approval";
@@ -98,7 +98,13 @@ const ToolsRow = memo(function ToolsRow({ it }: { it: Extract<Item, { kind: "too
     <div className={cx("tools turn", done && "done-row")}>
       {toolRuns(it.tools).map((run) =>
         // A command waiting for approval stays on its own row so it is never hidden.
-        run[0].name === "bash" && !run.some((t) => t.state === "waiting") ? <CommandGroup key={run[0].id} tools={run} /> : run.map((t) => <ToolRow key={t.id} t={t} />),
+        run[0].name === "bash" && !run.some((t) => t.state === "waiting") ? (
+          <CommandGroup key={run[0].id} tools={run} />
+        ) : isExploreRun(run) ? (
+          <ExploreGroup key={run[0].id} tools={run} />
+        ) : (
+          run.map((t) => <ToolRow key={t.id} t={t} />)
+        ),
       )}
     </div>
   );

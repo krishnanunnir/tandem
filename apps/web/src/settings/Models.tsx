@@ -105,7 +105,8 @@ function ProviderRow({ p, count, onData, flow, setFlow, focus }: { p: ProviderIn
             {p.custom && <span className="tag">custom</span>}
           </div>
           <div className={cx("st", p.configured && "ok")}>
-            {p.stored ? (p.oauth ? "Signed in" : "Key saved") : p.configured ? "Detected from environment" : "Not configured"} · {count} model{count === 1 ? "" : "s"}
+            {p.configured && <span className="st-dot t-ok" />}
+            <span>{p.stored ? (p.oauth ? "Signed in" : "Key saved") : p.configured ? "Detected from environment" : "Not configured"} · {count} model{count === 1 ? "" : "s"}</span>
           </div>
         </div>
         {oauth && !p.stored && (
@@ -415,8 +416,8 @@ export function ModelsPane({ focus }: { focus?: string }) {
   return (
     <>
       <h3>Providers</h3>
-      <p className="muted" style={{ margin: "0 0 8px" }}>
-        Keys are stored in pi's credential file (<code>~/.pi/agent/auth.json</code>, mode <code>0600</code>), shared with the pi CLI. Environment variables like <code>ANTHROPIC_API_KEY</code> also work.
+      <p className="set-note">
+        Stored in <code>~/.pi/agent/auth.json</code> (mode <code>0600</code>), shared with the <code>pi</code> CLI. Environment variables like <code>ANTHROPIC_API_KEY</code> also work.
       </p>
       <div className="sb-search" style={{ margin: "4px 0 8px" }}>
         <Icon name="search" />
