@@ -1,6 +1,6 @@
 {
   "name": "@harness/desktop",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "private": true,
   "description": "Tandem desktop shell: Electron main + preload around the bundled pi sidecar",
   "license": "MIT",
