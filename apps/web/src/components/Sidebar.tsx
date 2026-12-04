@@ -10,6 +10,7 @@ import { askText, Popover } from "./common";
 import { composer } from "./composerApi";
 import { TitleInput } from "./Topbar";
 import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
+import { ApprovalChip, OrbitalSpinner, StatusGlyph } from "./Status";
 
 export async function openFolder() {
   let path: string | null = null;
@@ -76,11 +77,9 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
         <span className="proj-name">{p.name}</span>
         {p.pinned && <Icon name="pin" className="pin-ic" />}
         {status?.approvals ? (
-          <span className="badge-count" title={`${status.approvals} waiting for approval`}>
-            {status.approvals}
-          </span>
+          <ApprovalChip count={status.approvals} />
         ) : status?.busy ? (
-          <span className="busy-dot" title="Working" />
+          <OrbitalSpinner size="sm" label="Working" />
         ) : null}
       </button>
       <button className="row-more" aria-label={`Project actions for ${p.name}`} onClick={(e) => setMenu(e.currentTarget)}>
@@ -118,7 +117,7 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
 }
 
 // Props are primitives or stable references so React.memo skips every row whose content did not change.
-const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; liveName?: string; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
+const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approvals, interrupted, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; liveName?: string; active: boolean; busy?: boolean; approvals?: number; interrupted?: boolean; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
   const shownTitle = liveName || s.title;
@@ -152,11 +151,17 @@ const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approva
         {depth > 0 && <span className="child-ic">↳</span>}
         <span className="st">{depth > 0 ? shownTitle.replace(/^\s*↳\s*/, "") : shownTitle}</span>
         {approvals ? (
-          <span className="badge-count" title={`${approvals} waiting for approval`}>
-            {approvals}
+          <span className="sb-st">
+            <ApprovalChip count={approvals} />
           </span>
         ) : busy ? (
-          <span className="busy-dot" title="Working" />
+          <span className="sb-st">
+            <OrbitalSpinner size="sm" label="Working" />
+          </span>
+        ) : interrupted ? (
+          <span className="sb-st">
+            <StatusGlyph tone="paused" size="sm" title="Interrupted" />
+          </span>
         ) : (
           <span className="sb-time" title={childId ? "Open in its own session" : undefined}>
             {shortAgo(s.modified || s.created)}
@@ -388,6 +393,7 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
           : c && c.title && c.title !== "Session"
             ? c.title
             : undefined;
+    const isInterrupted = r.s.path === cur ? !!view.state?.interrupted : here ? !!own.state?.interrupted : false;
     return (
       <SessionRow
         key={r.s.path}
@@ -396,6 +402,7 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
         active={r.s.path === activePath}
         busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && own.busy}
         approvals={c ? status[c.id]?.approvals ?? 0 : here ? own.approvals.length : 0}
+        interrupted={isInterrupted}
         childId={c?.id}
         depth={r.depth}
         onChanged={onFlagged}
@@ -477,7 +484,11 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
             <div className="sb-row active">
               <div className="sb-session active">
                 <span className="st">{starting}</span>
-                {view.busy && <span className="busy-dot" title="Working" />}
+                {view.busy && (
+                  <span className="sb-st">
+                    <OrbitalSpinner size="sm" label="Working" />
+                  </span>
+                )}
               </div>
             </div>
           )}

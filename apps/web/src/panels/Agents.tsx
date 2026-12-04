@@ -4,16 +4,23 @@ import { act, openSession, ui } from "../actions";
 import type { ProjectView } from "../store";
 import type { AgentRecord } from "../types";
 import { Empty } from "../components/common";
+import { StatusGlyph, StatusPill } from "../components/Status";
+import type { StatusTone } from "../components/Status";
 import { cx, fmtAgo } from "../util";
 
-const RUNNING = /run|start|work|pend|queue/i;
+const RUNNING = /run|start|work/i;
+const QUEUED = /pend|queue/i;
 const DONE = /done|complete|success|finished|ok/i;
+const FAILED = /fail|error/i;
+const STOPPED = /abort|cancel|stop/i;
 
-function StatusIcon({ status }: { status: string }) {
-  if (RUNNING.test(status)) return <span className="ag-dot running" />;
-  if (DONE.test(status)) return <Icon name="check" className="ag-ic ok" />;
-  if (/fail|error|abort|cancel|stop/i.test(status)) return <Icon name="x" className="ag-ic err" />;
-  return <span className="ag-dot" />;
+function agentStatus(status: string): { tone: StatusTone; label: string | null } {
+  if (RUNNING.test(status)) return { tone: "running", label: "Active" };
+  if (QUEUED.test(status)) return { tone: "idle", label: "Queued" };
+  if (DONE.test(status)) return { tone: "ok", label: null };
+  if (FAILED.test(status)) return { tone: "err", label: "Failed" };
+  if (STOPPED.test(status)) return { tone: "paused", label: "Stopped" };
+  return { tone: "idle", label: status || null };
 }
 
 // The colors agent files may set (Claude Code's set).
@@ -21,15 +28,16 @@ const AGENT_COLOR: Record<string, string> = { red: "#d14343", blue: "#2f6fdb", g
 
 function AgentRow({ a }: { a: AgentRecord }) {
   const detail = a.summary || a.text;
+  const { tone, label } = agentStatus(a.status);
   return (
-    <button className={cx("ag-row", !a.sessionFile && "static")} onClick={() => a.sessionFile && openSession(a.sessionFile)} title={a.sessionFile ? "Open this agent's session" : undefined} disabled={!a.sessionFile}>
-      <StatusIcon status={a.status} />
+    <button className={cx("ag-row", !a.sessionFile && "static", tone === "err" && "failed")} onClick={() => a.sessionFile && openSession(a.sessionFile)} title={a.sessionFile ? "Open this agent's session" : undefined} disabled={!a.sessionFile}>
+      <StatusGlyph tone={tone} title={a.status} />
       <span className="ag-main">
         <span className="ag-title" style={a.color ? { color: AGENT_COLOR[a.color] } : undefined}>{a.title}</span>
         {detail && <span className="ag-detail">{detail.length > 220 ? detail.slice(0, 220) + "…" : detail}</span>}
       </span>
       <span className="ag-meta">
-        <span className={cx("status-pill", `s-${a.status}`)}>{a.status}</span>
+        {label && <StatusPill tone={tone}>{label}</StatusPill>}
         {a.tools != null && <span>{a.tools} tools</span>}
         <span>{fmtAgo(a.updated)}</span>
         {a.sessionFile && <Icon name="external" className="ag-open" />}
@@ -66,10 +74,17 @@ export default function Agents({ view }: { view: ProjectView }) {
       {runs.map(([runId, workers]) => {
         const running = workers.filter((w) => RUNNING.test(w.status)).length;
         const done = workers.filter((w) => DONE.test(w.status)).length;
+        const failed = workers.filter((w) => FAILED.test(w.status)).length;
+        const total = Math.max(1, workers.length);
         return (
           <div key={runId} className="ag-group">
             <div className="ch-gh">
-              Orchestrator run <span className="faint">{done}/{workers.length} done</span>
+              Orchestrator run{" "}
+              <span className="faint">
+                {done}/{workers.length} done
+                {running > 0 ? ` · ${running} running` : ""}
+                {failed > 0 ? ` · ${failed} failed` : ""}
+              </span>
               {running > 0 && (
                 <button className="link" onClick={() => act("orchestrate.stop", { runId }, "Stopping workers")}>
                   Stop
@@ -77,7 +92,9 @@ export default function Agents({ view }: { view: ProjectView }) {
               )}
             </div>
             <div className="ag-progress">
-              <span style={{ width: `${(done / Math.max(1, workers.length)) * 100}%` }} />
+              {done > 0 && <span className="seg-ok" style={{ width: `${(done / total) * 100}%` }} />}
+              {running > 0 && <span className="seg-run" style={{ width: `${(running / total) * 100}%` }} />}
+              {failed > 0 && <span className="seg-err" style={{ width: `${(failed / total) * 100}%` }} />}
             </div>
             {workers.map((w) => (
               <AgentRow key={w.key} a={w} />

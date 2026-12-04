@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import type { ProjectView } from "../store";
 import { cx, MOD, storage } from "../util";
+import { OrbitalSpinner } from "../components/Status";
 
 const Changes = lazy(() => import("./Changes"));
 const Files = lazy(() => import("./Files"));
@@ -77,7 +78,7 @@ export default function WorkPanel({ view, tab, onTab, onClose }: { view: Project
           <button key={k} role="tab" aria-selected={active === k} tabIndex={active === k ? 0 : -1} className={cx("wp-tab", active === k && "on")} onClick={() => onTab(k)} title={label}>
             <Icon name={icon} />
             <span className="lbl">{label}</span>
-            {k === "agents" && agentsBusy && <span className="busy-dot" />}
+            {k === "agents" && agentsBusy && <OrbitalSpinner size="xs" label="Agents running" />}
             {k === "terminal" && runs > 0 && <span className="wp-count">{runs > 99 ? "99+" : runs}</span>}
           </button>
         ))}

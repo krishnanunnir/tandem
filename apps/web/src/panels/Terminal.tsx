@@ -3,6 +3,8 @@ import { Icon } from "../icons";
 import { useProject } from "../store";
 import type { ProjectView } from "../store";
 import { Empty, CopyButton } from "../components/common";
+import { StatusGlyph, StatusPill } from "../components/Status";
+import type { StatusTone } from "../components/Status";
 import { bashExit, bashOutput } from "../components/Tools";
 import { cx, fmtDuration } from "../util";
 
@@ -50,21 +52,25 @@ export default function Terminal({ view }: { view: ProjectView }) {
             return n;
           });
         const failed = r.state === "fail" || r.state === "denied" || (r.exit != null && r.exit !== 0);
+        const tone: StatusTone = r.state === "running" ? "running" : r.state === "waiting" ? "warn" : failed ? "err" : "ok";
         return (
           <div key={r.id} className={cx("term-run", isOpen && "open", failed && "failed")}>
             <button className="term-head" onClick={toggle} aria-expanded={isOpen}>
               <Icon name="chev" className="chev" />
+              <StatusGlyph tone={tone} size="sm" pulse={tone === "warn"} />
               <span className="prompt">$</span>
               <span className="cmd">{r.command}</span>
               <span className="term-meta">
                 {r.state === "running" ? (
-                  <span className="badge wait">running</span>
+                  <StatusPill tone="running">Running</StatusPill>
                 ) : r.state === "waiting" ? (
-                  <span className="badge wait">awaiting approval</span>
+                  <StatusPill tone="warn" icon="dot">Needs approval</StatusPill>
                 ) : r.state === "denied" ? (
-                  <span className="badge err">denied</span>
+                  <StatusPill tone="err" icon="glyph">Denied</StatusPill>
                 ) : r.exit != null ? (
-                  <span className={cx("badge", r.exit === 0 ? "ok" : "err")}>exit {r.exit}</span>
+                  <StatusPill tone={r.exit === 0 ? "ok" : "err"} quiet={r.exit === 0} icon={r.exit === 0 ? "none" : "glyph"} mono>
+                    {r.exit === 0 ? "0" : `Exit ${r.exit}`}
+                  </StatusPill>
                 ) : null}
                 {r.ms != null && <span>{fmtDuration(r.ms)}</span>}
                 {r.user && <span>you</span>}

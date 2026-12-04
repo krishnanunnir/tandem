@@ -3,9 +3,17 @@ import { Icon } from "../icons";
 import { toast } from "../store";
 import type { ProjectView } from "../store";
 import { call } from "../transport";
-import { cx } from "../util";
 import { Switch } from "../components/common";
+import { StatusPill } from "../components/Status";
+import type { StatusTone } from "../components/Status";
 import { useCall } from "./useCall";
+
+function mcpStatus(status: string, tools: number): { tone: StatusTone; label: string } {
+  if (/^(connected|ok|ready)$/i.test(status)) return { tone: "ok", label: tools ? `${tools} tools` : "Connected" };
+  if (/^(pending|connecting)$/i.test(status)) return { tone: "running", label: "Connecting" };
+  if (/^(error|failed)$/i.test(status)) return { tone: "err", label: "Failed" };
+  return { tone: "idle", label: status || "Idle" };
+}
 
 // ------------------------------------------------------------------ Skills
 
@@ -88,9 +96,9 @@ export function McpPane({ view }: { view: ProjectView }) {
       {mcp.data?.map((s) => {
         const tools = Array.isArray(s.tools) ? s.tools.length : s.tools;
         const placeholder = s.name.startsWith("(");
+        const st = mcpStatus(s.status, tools);
         return (
           <div className="ext-row" key={s.scope + s.name}>
-            <span className={cx("ext-dot", `s-${s.status}`)} title={s.status} />
             <div className="nm">
               <div>
                 {s.name} <span className="tag">{s.scope}</span>
@@ -98,10 +106,9 @@ export function McpPane({ view }: { view: ProjectView }) {
               <div className="st mono">{s.url || [s.command, ...(s.args ?? [])].filter(Boolean).join(" ") || s.note}</div>
               {s.error && <div className="err-text small">{s.error}</div>}
             </div>
-            <span className="faint small">
-              {s.status}
-              {tools ? ` · ${tools} tools` : ""}
-            </span>
+            <StatusPill tone={st.tone} icon="dot" title={s.status}>
+              {st.label}
+            </StatusPill>
             {!placeholder && s.enabled !== undefined && <Switch on={s.enabled !== false} label={`Enable ${s.name}`} onClick={() => run("mcp.setEnabled", { name: s.name, scope: s.scope, enabled: s.enabled === false })} />}
             {!placeholder && (
               <button className="icon-btn" title="Remove" onClick={() => confirm(`Remove the MCP server ${s.name}?`) && run("mcp.remove", { name: s.name, scope: s.scope }, "Removed")}>

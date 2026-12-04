@@ -5,6 +5,7 @@ import { app, useApp } from "../store";
 import type { ModelsList, Mode, Project, State } from "../types";
 import { cx, fmtTokens } from "../util";
 import { Popover } from "./common";
+import { ApprovalChip, OrbitalSpinner } from "./Status";
 import { openFolder } from "./Sidebar";
 
 export function confirmBypass() {
@@ -278,7 +279,7 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
               <span className="txt">{p.name}</span>
               <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
             </span>
-            {status[p.id]?.approvals ? <span className="badge-count">{status[p.id].approvals}</span> : status[p.id]?.busy ? <span className="busy-dot" title="Working" /> : null}
+            {status[p.id]?.approvals ? <ApprovalChip count={status[p.id].approvals} /> : status[p.id]?.busy ? <OrbitalSpinner size="sm" label="Working" /> : null}
           </button>
         ))}
         <div className="pop-div" />

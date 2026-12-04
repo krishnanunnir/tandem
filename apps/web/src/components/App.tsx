@@ -12,6 +12,7 @@ import { Composer } from "./Composer";
 import { Suggestions } from "./Hero";
 import { TextModal, Toasts, layers } from "./common";
 import { composer } from "./composerApi";
+import { StatusDot } from "./Status";
 
 const Settings = lazy(() => import("../settings/Settings"));
 const Palette = lazy(() => import("./Palette"));
@@ -177,7 +178,12 @@ export function App() {
         <div className="backdrop" onClick={() => toggleSidebar(true)} />
         <main className={cx("main", empty && "empty")}>
           <Topbar view={view} onSidebar={() => toggleSidebar(false)} onPanel={() => setPanelState(!panel.open)} panelOpen={panel.open} />
-          {conn === "down" && <div className="conn-lost">Reconnecting to Tandem…</div>}
+          {conn === "down" && (
+            <div className="conn-lost" role="status">
+              <StatusDot tone="warn" pulse />
+              <span>Reconnecting to Tandem…</span>
+            </div>
+          )}
           <Banners view={view} />
           {!ready || !view.loaded ? (
             <div className="scroll-wrap">

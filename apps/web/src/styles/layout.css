@@ -56,8 +56,10 @@ button:disabled { cursor: default; }
 .title { text-align: left; cursor: text; max-width: 100%; }
 .title:hover { background: var(--bg-hover); }
 .conn-lost {
-  margin: 0 auto 8px; font-size: 12.5px; color: var(--amber); background: var(--amber-soft);
-  padding: 4px 12px; border-radius: 999px; animation: fade .3s both;
+  margin: 0 auto 8px; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 12.5px; font-weight: 500; color: var(--st-warn);
+  background: var(--st-warn-bg); border: 1px solid var(--st-warn-bd);
+  padding: 4px 12px 4px 10px; border-radius: 999px; animation: fade .3s both;
 }
 .boot { flex: 1; display: grid; place-items: center; }
 .boot-spark { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); opacity: 0; animation: spin .9s linear infinite, fade .2s .16s both; }
@@ -104,9 +106,6 @@ button:disabled { cursor: default; }
 .proj.active .proj-ic { background: var(--accent); color: var(--accent-fg); box-shadow: none; }
 .proj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-ic { width: 12px; height: 12px; color: var(--fg-faint); }
-.busy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; animation: pulse 1.3s ease-in-out infinite; }
-.badge-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--amber); color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; flex: none; }
-:root[data-theme="dark"] .badge-count { color: #1f1e1d; }
 .row-more { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: var(--fg-faint); opacity: 0; flex: none; margin-right: 3px; }
 .row-more svg { width: 15px; height: 15px; }
 .proj:hover .row-more, .sb-row:hover .row-more, .row-more:focus-visible { opacity: 1; }
@@ -141,7 +140,7 @@ button:disabled { cursor: default; }
 .sb-session:has(.snip) { flex-wrap: wrap; }
 .child-ic { color: var(--fg-faint); flex: none; }
 .sb-session .sb-time { margin-left: auto; padding-left: 8px; flex: none; font-size: 11.5px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
-.sb-session .busy-dot { margin-left: auto; align-self: center; }
+.sb-session .sb-st { margin-left: auto; align-self: center; display: inline-flex; align-items: center; flex: none; }
 .sb-row > .sb-session:not(button) { cursor: default; }
 .sb-rename { flex: 1; min-width: 0; font: inherit; font-size: 13.5px; margin: 2px 0; padding: 4px 7px; border: 0.5px solid var(--accent); border-radius: 7px; outline: none; background: var(--bg-raised); color: var(--fg); box-shadow: 0 0 0 3px var(--accent-ring); }
 /* Shortcut chips are for learning, not for every glance: show them on hover or keyboard focus. */
@@ -238,10 +237,6 @@ select.input { appearance: auto; padding: 6px 8px; }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ext-row .st { font-size: 12px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-ic { width: 18px; height: 18px; color: var(--fg-muted); }
-.ext-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-faint); flex: none; }
-.ext-dot.s-connected, .ext-dot.s-ok, .ext-dot.s-ready { background: var(--green); }
-.ext-dot.s-error, .ext-dot.s-failed { background: var(--red); }
-.ext-dot.s-pending, .ext-dot.s-connecting { background: var(--amber); }
 .policy-table { border: 0.5px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
 .policy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 6px 12px; border-bottom: 0.5px solid var(--border); font-size: 13px; }
 .policy-row:last-child { border-bottom: 0; }
@@ -292,7 +287,8 @@ body.resizing iframe { pointer-events: none; }
 .wp-tab:hover { background: var(--bg-hover); color: var(--fg); }
 .wp-tab.on { background: var(--bg-active); color: var(--fg); font-weight: 500; }
 .wp-tab svg { width: 15px; height: 15px; }
-.wp-tab .busy-dot { width: 6px; height: 6px; }
+.wp-tab .st-spin { margin-left: 1px; }
+.wp-tab .st-spin svg { width: 100%; height: 100%; }
 .wp-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
 .wp-body > * { flex: none; }
 .wp-pane { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; }
@@ -379,19 +375,29 @@ body.resizing iframe { pointer-events: none; }
 /* agents */
 .agents { padding: 4px 8px 12px; }
 .ag-group { margin-bottom: 10px; }
-.ag-progress { height: 3px; border-radius: 3px; background: var(--border); margin: 0 6px 6px; overflow: hidden; }
-.ag-progress span { display: block; height: 100%; background: var(--green); transition: width .4s var(--ease); }
-.ag-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px; border-radius: 9px; text-align: left; }
+.ag-progress {
+  height: 4px; border-radius: 999px; background: var(--border);
+  margin: 0 6px 8px; overflow: hidden; display: flex; gap: 2px;
+}
+.ag-progress .seg-ok { display: block; height: 100%; background: var(--st-ok); border-radius: 999px; transition: width .4s var(--ease); }
+.ag-progress .seg-run {
+  display: block; height: 100%; border-radius: 999px; transition: width .4s var(--ease);
+  background: linear-gradient(90deg, var(--st-run), color-mix(in srgb, var(--st-run) 45%, transparent), var(--st-run));
+  background-size: 200% 100%; animation: shimmer 1.6s linear infinite;
+}
+.ag-progress .seg-err { display: block; height: 100%; background: var(--st-err); border-radius: 999px; transition: width .4s var(--ease); }
+.ag-row {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 8px;
+  border-radius: 9px; text-align: left; border: 0.5px solid transparent; transition: background .12s, border-color .12s;
+}
+.ag-row.failed { border-color: var(--st-err-bd); background: color-mix(in srgb, var(--st-err-bg) 45%, transparent); }
 .ag-row:not(:disabled):hover { background: var(--bg-hover); }
 .ag-row:disabled { opacity: 1; }
-.ag-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--fg-faint); margin-top: 6px; flex: none; }
-.ag-dot.running { background: var(--accent); animation: pulse 1.3s ease-in-out infinite; }
-.ag-ic { width: 15px; height: 15px; margin-top: 3px; flex: none; }
-.ag-ic.ok { color: var(--green); } .ag-ic.err { color: var(--red); }
+.ag-row > .st-glyph { margin-top: 2px; }
 .ag-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ag-title { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-detail { font-size: 12px; color: var(--fg-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ag-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11px; color: var(--fg-faint); flex: none; }
+.ag-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 11px; color: var(--fg-faint); flex: none; font-variant-numeric: tabular-nums; }
 .ag-open { width: 13px; height: 13px; }
 
 /* ---- polish ---------------------------------------------------------- */
@@ -446,11 +452,7 @@ body.resizing iframe { pointer-events: none; }
 .update-banner svg { width: 16px; height: 16px; color: var(--accent); }
 .update-banner .btn-sm.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 
-/* Agent status pills & keyboard focus ring */
-.status-pill { font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 999px; background: var(--bg-hover); color: var(--ink-muted); flex: none; }
-.status-pill.s-running, .status-pill.s-working, .status-pill.s-starting { background: var(--accent-soft); color: var(--accent); }
-.status-pill.s-done, .status-pill.s-completed { background: var(--green-soft, rgba(46, 160, 67, 0.14)); color: var(--green, #2ea043); }
-.status-pill.s-error, .status-pill.s-failed, .status-pill.s-stopped { background: var(--red-soft, rgba(229, 72, 77, 0.14)); color: var(--red, #e5484d); }
+/* Keyboard focus ring */
 :where(button, a, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---- composer folder picker ------------------------------------- */

@@ -15,6 +15,7 @@ import { activitySummary, blocks } from "../steps";
 import type { Step } from "../steps";
 import { ApprovalCard } from "./Approval";
 import { Hero } from "./Hero";
+import { OrbitalSpinner, StatusGlyph, StatusPill } from "./Status";
 
 // ---------------------------------------------------------------- rows
 
@@ -153,7 +154,17 @@ const BashRow = memo(function BashRow({ it }: { it: Extract<Item, { kind: "bash"
           <span>$ {it.command}</span>
           <span>
             {it.excluded && <span className="bash-tag" title="Output was not sent to the model (!! prefix)">not in context</span>}
-            {it.running ? <span className="busy-dot" aria-label="running" /> : it.cancelled ? "cancelled" : it.exitCode != null ? `exit ${it.exitCode}` : ""}
+            {it.running ? (
+              <StatusPill tone="running" icon="glyph">Running</StatusPill>
+            ) : it.cancelled ? (
+              <StatusPill tone="paused" icon="glyph">Cancelled</StatusPill>
+            ) : it.exitCode != null ? (
+              <StatusPill tone={it.exitCode === 0 ? "ok" : "err"} quiet={it.exitCode === 0} icon={it.exitCode === 0 ? "none" : "glyph"} mono>
+                Exit {it.exitCode}
+              </StatusPill>
+            ) : (
+              ""
+            )}
           </span>
         </div>
         {(it.output || !it.running) && <pre>{it.output || "(no output)"}</pre>}
@@ -205,9 +216,9 @@ const Activity = memo(function Activity({ steps }: { steps: Step[] }) {
   return (
     <div className={cx("activity turn", open && "open", !live && "done-row")}>
       <button className="act-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className={cx("act-dot", live ? "running" : failed ? "fail" : "ok")} />
+        <StatusGlyph tone={live ? "running" : failed ? "err" : "ok"} />
         <span className="act-txt">{text}</span>
-        {failed > 0 && <span className="badge err">{failed} failed</span>}
+        {failed > 0 && <StatusPill tone="err" icon="glyph">{failed} failed</StatusPill>}
         {!live && ms > 0 && <span className="act-ms">{fmtDuration(ms)}</span>}
         <Icon name="chev" className="chev" />
       </button>
@@ -264,11 +275,15 @@ function Working({ start, label }: { start: number | null; label?: string }) {
     return () => (clearInterval(t1), clearInterval(t2));
   }, []);
   const secs = start ? Math.max(0, Math.round((Date.now() - start) / 1000)) : 0;
+  const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
   return (
     <div className="working" role="status">
-      <Icon name="spark" className="spark" />
+      <OrbitalSpinner size="lg" />
       <span className="verb">{label ?? VERBS[verb]}…</span>
-      <span className="meta">({secs}s · esc to interrupt)</span>
+      <span className="meta">
+        <span>{clock}</span>
+        <kbd className="kbd" title="Press Esc to interrupt">Esc</kbd>
+      </span>
     </div>
   );
 }

@@ -9,6 +9,16 @@ import { bashExit } from "../steps";
 export { activitySummary, bashExit } from "../steps";
 import { cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
+import { StatusGlyph, StatusPill } from "./Status";
+import type { StatusTone } from "./Status";
+
+function toolTone(state: ToolView["state"]): StatusTone {
+  if (state === "running") return "running";
+  if (state === "waiting") return "warn";
+  if (state === "ok") return "ok";
+  if (state === "fail" || state === "denied") return "err";
+  return "idle";
+}
 
 export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session",
   // Names in transcripts from before the Claude Code tool names.
@@ -120,23 +130,26 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
   // With a description as the title, the command itself shows when the row is opened.
   const cmd = t.name === "bash" && t.args?.description && t.args?.command ? String(t.args.command) : "";
   const hasBody = !!(diff || hasOut || cmd);
+  const tone = toolTone(t.state);
   const meta: React.ReactNode[] = [];
-  if (t.state === "waiting") meta.push(<span key="w" className="badge wait">Awaiting approval</span>);
-  else if (t.state === "running") meta.push(<span key="r">Running…</span>);
+  if (t.state === "waiting") meta.push(<StatusPill key="w" tone="warn" icon="dot">Needs approval</StatusPill>);
+  else if (t.state === "running") meta.push(<StatusPill key="r" tone="running">Running</StatusPill>);
   else {
     if (diff && !t.isError) {
       if (diff.add) meta.push(<span key="a" className="badge add">+{diff.add}</span>);
       if (diff.del) meta.push(<span key="d" className="badge del">−{diff.del}</span>);
     }
-    if (exit) meta.push(<span key="x" className="badge err">exit {exit}</span>);
-    else if (t.isError) meta.push(<span key="e" className="badge err">{DENIED.test(t.text || "") ? "Denied" : "Error"}</span>);
+    if (exit) meta.push(<StatusPill key="x" tone="err" icon="glyph" mono>Exit {exit}</StatusPill>);
+    else if (t.isError) meta.push(<StatusPill key="e" tone="err" icon="glyph">{DENIED.test(t.text || "") ? "Denied" : "Error"}</StatusPill>);
     const sum = outputSummary(t);
     if (sum) meta.push(<span key="s">{sum}</span>);
     if (t.ms) meta.push(<span key="m">{fmtDuration(t.ms)}</span>);
   }
   return (
     <div className={cx("tool", t.state, open && "open")}>
-      <span className="dot" />
+      <span className="tool-node">
+        <StatusGlyph tone={tone} pulse={tone === "warn"} />
+      </span>
       <button className="tool-head" disabled={!hasBody} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="tool-name">{label}</span>
         <span className={cx("tool-arg", cmd && "prose")} title={cmd || summary}>
@@ -198,9 +211,12 @@ export const CommandGroup = memo(function CommandGroup({ tools }: { tools: ToolV
   const ms = tools.reduce((n, t) => n + (t.ms || 0), 0);
   const n = tools.length;
   const last = toolSummary("bash", tools[n - 1].args);
+  const tone: StatusTone = running ? "running" : failed ? "err" : "ok";
   return (
     <div className={cx("tool cmd-group", running ? "running" : failed ? "fail" : "ok", open && "open")}>
-      <span className="dot" />
+      <span className="tool-node">
+        <StatusGlyph tone={tone} />
+      </span>
       <button className="tool-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="tool-name">
           {running ? "Running" : "Ran"} {n} command{n > 1 ? "s" : ""}
@@ -209,7 +225,7 @@ export const CommandGroup = memo(function CommandGroup({ tools }: { tools: ToolV
           {!open && last}
         </span>
         <span className="tool-meta">
-          {failed > 0 && <span className="badge err">{failed} failed</span>}
+          {failed > 0 && <StatusPill tone="err" icon="glyph">{failed} failed</StatusPill>}
           {!running && ms > 0 && <span>{fmtDuration(ms)}</span>}
           <Icon name="chev" className="chev" />
         </span>
@@ -231,11 +247,12 @@ function ChildLink({ id, file }: { id: string; file?: string }) {
   const c = children.find((x) => x.id === id);
   const st = status[id];
   const label = !c ? "Stopped" : st?.approvals ? "Needs approval" : st?.busy ? "Working" : "Idle";
+  const tone: StatusTone = !c ? "paused" : st?.approvals ? "warn" : st?.busy ? "running" : "ok";
   const target = c?.sessionFile ?? file;
   return (
     <div className="tool-peek child-link">
       <span className="elbow">⎿</span>
-      <span className={cx("child-state", !c ? "off" : st?.approvals ? "wait" : st?.busy && "busy")}>{label}</span>
+      <StatusPill tone={tone} icon="dot">{label}</StatusPill>
       <span className="faint">Child session · in the sidebar</span>
       {(c || target) && (
         <button className="link" onClick={() => (c ? app.activate(c.id) : openSession(target!))}>
