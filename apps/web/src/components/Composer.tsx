@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
-import { MODE_INFO, approve, compact, cycleMode, newSession, onUi, openSettings, pcall, renameSession, sendText, setMode, stop, ui } from "../actions";
+import { MODE_INFO, act, approve, compact, cycleMode, newSession, onUi, openSettings, pcall, renameSession, sendText, setMode, stop, ui } from "../actions";
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import { toggleTheme } from "../theme";
@@ -34,6 +34,12 @@ export const COMMANDS: Command[] = [
   { cmd: "/keys", desc: "Manage provider API keys", run: () => openSettings("models") },
   { cmd: "/permissions", desc: "Permission mode and saved rules", run: () => openSettings("permissions") },
   { cmd: "/mcp", desc: "Manage MCP servers", run: () => openSettings("mcp") },
+  {
+    cmd: "/reload",
+    desc: "Reload extensions, skills and prompts from disk",
+    // The sidecar skips busy sessions, so say so instead of claiming a reload.
+    run: () => (app.active?.getSnapshot().busy ? toast("Wait for the current turn to finish") : void act("extensions.reload", {}, "Reloaded extensions, skills and prompts")),
+  },
   { cmd: "/extensions", desc: "Manage pi extensions and packages", run: () => openSettings("extensions") },
   { cmd: "/theme", desc: "Switch light / dark", run: () => toggleTheme() },
   { cmd: "/help", desc: "Shortcuts and help", run: () => openSettings("shortcuts") },
