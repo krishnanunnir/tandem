@@ -350,7 +350,7 @@ function PlanBar() {
           className="btn primary"
           onClick={async () => {
             app.active?.hidePlanBar();
-            await setMode("acceptEdits", false);
+            await setMode("acceptEdits");
             sendText("The plan is approved. Implement it now, step by step, and verify the result.");
           }}
         >
@@ -360,7 +360,7 @@ function PlanBar() {
           className="btn"
           onClick={async () => {
             app.active?.hidePlanBar();
-            await setMode("ask", false);
+            await setMode("ask");
             sendText("The plan is approved. Implement it now, step by step, and verify the result.");
           }}
         >

@@ -44,12 +44,10 @@ export function applyState(st: State | null | undefined) {
   }
 }
 
-export async function setMode(mode: Mode, notify = true) {
+// No toast: the composer's mode pill already shows the change.
+export async function setMode(mode: Mode) {
   const st = await act<State>("mode.set", { mode });
-  if (st) {
-    applyState(st);
-    if (notify) toast(MODE_INFO[mode].label);
-  }
+  if (st) applyState(st);
 }
 
 export function cycleMode() {

@@ -28,7 +28,7 @@ export function PermissionsPane({ view }: { view: ProjectView }) {
           className={cx("mode-card", st?.mode === m && "on")}
           onClick={async () => {
             if (m === "bypass" && !(await confirmBypass())) return;
-            setMode(m, false);
+            setMode(m);
           }}
         >
           <Icon name={MODE_INFO[m].icon} />
