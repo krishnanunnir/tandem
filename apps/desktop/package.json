@@ -94,7 +94,7 @@
       {
         "provider": "github",
         "owner": "krishnanunnir",
-        "repo": "harness",
+        "repo": "tandem",
         "releaseType": "draft"
       }
     ],
@@ -108,6 +108,6 @@
   "author": "Tandem contributors <tandem@users.noreply.github.com>",
   "repository": {
     "type": "git",
-    "url": "https://github.com/krishnanunnir/harness.git"
+    "url": "https://github.com/krishnanunnir/tandem.git"
   }
 }

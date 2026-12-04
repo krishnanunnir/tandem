@@ -9,7 +9,7 @@
 Tandem wraps the open-source [pi coding agent](https://github.com/earendil-works/pi) in a native desktop app
 with a permission layer, a Rust sandbox, and a workspace built for reviewing what the agent does.
 
-[![CI](https://github.com/krishnanunnir/Harness/actions/workflows/ci.yml/badge.svg)](https://github.com/krishnanunnir/Harness/actions/workflows/ci.yml)
+[![CI](https://github.com/krishnanunnir/tandem/actions/workflows/ci.yml/badge.svg)](https://github.com/krishnanunnir/tandem/actions/workflows/ci.yml)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-555)
 ![Electron](https://img.shields.io/badge/Electron-45-47848f)
 ![Rust](https://img.shields.io/badge/core-Rust-b7410e)
@@ -73,14 +73,14 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 
 ## Install
 
-Signed installers will be published on the [Releases](https://github.com/krishnanunnir/Harness/releases) page
+Signed installers will be published on the [Releases](https://github.com/krishnanunnir/tandem/releases) page
 (`.dmg` for macOS, `.exe` for Windows, `.AppImage` / `.deb` for Linux).
 
 To build from source you need **Node.js ≥ 22.19** and **Rust** (stable):
 
 ```bash
-git clone https://github.com/krishnanunnir/Harness.git
-cd Harness
+git clone https://github.com/krishnanunnir/tandem.git
+cd tandem
 npm install
 npm run build          # web UI + Rust core + desktop bundle
 
