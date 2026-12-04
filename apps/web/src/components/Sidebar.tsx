@@ -129,12 +129,14 @@ const ThreadCard = memo(function ThreadCard({
   row,
   tone,
   workingSince,
+  showPin = true,
   onOpen,
   onFlag,
 }: {
   row: UnifiedRow;
   tone: Tone | "scratch";
   workingSince?: number;
+  showPin?: boolean;
   onOpen: (pid: string, path: string) => void;
   onFlag: (pid: string, path: string, f: { pinned?: boolean; archived?: boolean }) => void;
 }) {
@@ -186,7 +188,7 @@ const ThreadCard = memo(function ThreadCard({
         >
           <div className="t-meta">
             {badge}
-            {s.pinned && <Icon name="pin" className="t-pin" />}
+            {showPin && s.pinned && <Icon name="pin" className="t-pin" />}
             <span className="t-right">
               {approvals > 0 ? (
                 <span className="ap-pill">Approval{approvals > 1 ? ` · ${approvals}` : ""}</span>
@@ -422,7 +424,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     if (projectFilter && !filterProjects.some((p) => p.id === projectFilter)) setProjectFilter(null);
   }, [projectFilter, filterProjects]);
 
-  const { activeFeed, workingFeed, settledFeed, startingRow } = useMemo(() => {
+  const { pinnedFeed, recentFeed, workingFeed, settledFeed, startingRow } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const seenPaths = new Set<string>();
     const activeFeed: UnifiedRow[] = [];
@@ -517,9 +519,13 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
       }
     }
 
-    return { activeFeed, workingFeed, settledFeed, startingRow };
+    const pinnedFeed = activeFeed.filter((r) => r.s.pinned);
+    const recentFeed = activeFeed.filter((r) => !r.s.pinned);
+
+    return { pinnedFeed, recentFeed, workingFeed, settledFeed, startingRow };
   }, [trackedProjects, byProj, query, projectFilter, projectActive, ownActive, status, children, activePath, view, opening, pending, cur, projects]);
 
+  const hasActive = pinnedFeed.length > 0 || recentFeed.length > 0;
   const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow && !opening;
 
   return (
@@ -611,6 +617,34 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
       )}
 
       <div className="sb-feed">
+        {pinnedFeed.length > 0 && (
+          <>
+            <div className="sb-sec-hd">
+              <Icon name="pin" />
+              <span>Pinned</span>
+              <span className="sb-sec-cnt mono">{pinnedFeed.length}</span>
+            </div>
+            {pinnedFeed.map((row) => (
+              <ThreadCard
+                key={row.s.path}
+                row={row}
+                tone={toneOf(row.project)}
+                workingSince={workingSinceRef.current.get(row.s.path)}
+                showPin={false}
+                onOpen={onOpen}
+                onFlag={onFlag}
+              />
+            ))}
+            {(recentFeed.length > 0 || startingRow) && (
+              <>
+                <div className="sb-feed-div" />
+                <div className="sb-sec-hd">
+                  <span>Recent</span>
+                </div>
+              </>
+            )}
+          </>
+        )}
         {startingRow && (
           <div className={cx("sb-row", "t-wrap", `pt-${toneOf(startingRow.project)}`, "active")}>
             <div className="sb-session t-card active">
@@ -627,7 +661,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
             </div>
           </div>
         )}
-        {activeFeed.map((row) => (
+        {recentFeed.map((row) => (
           <ThreadCard
             key={row.s.path}
             row={row}
@@ -645,7 +679,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
             </button>
           </div>
         )}
-        {projects.length > 0 && !activeFeed.length && !startingRow && !workingFeed.length && (
+        {projects.length > 0 && !hasActive && !startingRow && !workingFeed.length && (
           <div className="sb-empty">
             {query ? "No matching threads" : settledFeed.length ? "All caught up" : "Your threads will appear here"}
           </div>
