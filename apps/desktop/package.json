@@ -1,13 +1,13 @@
 {
   "name": "@harness/desktop",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "description": "Tandem desktop shell: Electron main + preload around the bundled pi sidecar",
   "license": "MIT",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc --noEmit -p . && node scripts/build.mjs",
-    "start": "node scripts/build.mjs && electron .",
+    "start": "node scripts/build.mjs --no-check && electron .",
     "typecheck": "tsc --noEmit -p .",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --test-reporter=spec test/*.test.ts",
     "test:e2e": "node scripts/build.mjs && node test/e2e.mjs",
@@ -104,7 +104,7 @@
     },
     "generateUpdatesFilesForAllChannels": true
   },
-  "author": "Tandem contributors",
+  "author": "Tandem contributors <tandem@users.noreply.github.com>",
   "repository": {
     "type": "git",
     "url": "https://github.com/krishnanunnir/harness.git"

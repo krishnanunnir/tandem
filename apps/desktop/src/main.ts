@@ -151,8 +151,11 @@ function trackWindowState(win: BrowserWindow) {
     if (win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
     const b: Rectangle = win.isMaximized() ? win.getNormalBounds() : win.getBounds();
     try {
-      fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
-      fs.writeFileSync(stateFile(), JSON.stringify({ ...b, maximized: win.isMaximized() }));
+      const target = stateFile();
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const tmp = `${target}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ ...b, maximized: win.isMaximized() }));
+      fs.renameSync(tmp, target);
     } catch {
       /* best effort */
     }
@@ -191,17 +194,25 @@ function createWindow() {
     },
   });
   windows.add(win);
-  if (st.maximized) win.maximize();
   trackWindowState(win);
   let shown = false;
-  const show = () => !shown && !win.isDestroyed() && ((shown = true), win.show());
+  const fallbackShow = setTimeout(() => show(), 4000); // never stay invisible if the page stalls
+  const show = () => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    clearTimeout(fallbackShow);
+    if (st.maximized) win.maximize();
+    win.show();
+  };
   win.once("ready-to-show", show);
   // ready-to-show is unreliable on some Linux setups (e.g. virtual displays); the
   // first load finishing is not.
   win.webContents.once("did-finish-load", show);
-  setTimeout(show, 4000); // never stay invisible if the page stalls
-  win.on("closed", () => windows.delete(win));
-  win.loadURL(`${ORIGIN}/`);
+  win.on("closed", () => {
+    clearTimeout(fallbackShow);
+    windows.delete(win);
+  });
+  win.loadURL(devUrl ? `${devUrl}/` : `${ORIGIN}/`);
   return win;
 }
 
@@ -211,8 +222,10 @@ function mainWindow(): BrowserWindow | undefined {
 
 const live = new Set<Notification>();
 const appIcon = nativeImage.createFromPath(path.join(app.getAppPath(), "build", "icon.png"));
+const cardIconDataUrl = appIcon.isEmpty() ? "" : appIcon.resize({ width: 76 }).toDataURL();
 // A packaged macOS app already shows its bundle icon; an explicit icon there would be drawn a second time.
 const notifyIcon = isMac && app.isPackaged ? undefined : appIcon;
+const devUrl = !app.isPackaged && process.env.HARNESS_DEV_URL ? process.env.HARNESS_DEV_URL.replace(/\/+$/, "") : "";
 
 function focusWindow(win: BrowserWindow | null) {
   if (!win || win.isDestroyed()) return focusMain();
@@ -231,7 +244,8 @@ const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 function showCard(title: string, body: string): Promise<boolean> {
   const W = 360, H = body ? 84 : 60, M = 12;
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const y = cards.reduce((top, c) => Math.max(top, c.getBounds().y + c.getBounds().height + 8), area.y + M);
+  const rawY = cards.reduce((top, c) => (c.isDestroyed() ? top : Math.max(top, c.getBounds().y + c.getBounds().height + 8)), area.y + M);
+  const y = Math.min(rawY, Math.max(area.y + M, area.y + area.height - H - M));
   const card = new BrowserWindow({
     x: area.x + area.width - W - M, y, width: W, height: H,
     frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, show: false,
@@ -242,7 +256,7 @@ function showCard(title: string, body: string): Promise<boolean> {
   card.setAlwaysOnTop(true, "floating");
   card.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   cards.push(card);
-  const icon = appIcon.isEmpty() ? "" : `<img src="${appIcon.resize({ width: 76 }).toDataURL()}" alt="">`;
+  const icon = cardIconDataUrl ? `<img src="${cardIconDataUrl}" alt="">` : "";
   const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <style>
 :root{color-scheme:light dark;--fg:#1d1d1f;--sub:#3c3c43cc;--bg:${isMac ? "transparent" : "#f6f6f4"};--x:#0000000f}
@@ -295,6 +309,7 @@ function broadcast(channel: string, payload: unknown) {
 
 function isOurUrl(url: string | undefined) {
   if (!url) return false;
+  if (devUrl && (url === devUrl || url.startsWith(devUrl + "/"))) return true;
   try {
     const u = new URL(url);
     return u.protocol === "app:" && u.host === "harness";
@@ -343,7 +358,7 @@ function hardenContents() {
 }
 
 function registerProtocol() {
-  const root = rendererRoot();
+  const root = fs.realpathSync(rendererRoot());
   const csp = contentSecurityPolicy();
   const version = app.getVersion();
   let indexCache: Buffer | undefined;
@@ -355,6 +370,7 @@ function registerProtocol() {
     "Referrer-Policy": "no-referrer",
     ...extra,
   });
+  const viewOf = (buf: Buffer) => new Uint8Array(buf.buffer as ArrayBuffer, buf.byteOffset, buf.byteLength);
   console.error(`[harness] renderer: ${root}`);
 
   protocol.handle("app", async (req) => {
@@ -363,12 +379,16 @@ function registerProtocol() {
     const r = resolveStatic(root, url.pathname);
     if (r.kind === "forbidden") return new Response("forbidden", { status: 403 });
     if (r.kind === "not_found") return new Response("not found", { status: 404, headers: headers("text/plain; charset=utf-8") });
-    if (r.kind === "index") {
-      const body = indexCache && app.isPackaged ? indexCache : (indexCache = Buffer.from(renderIndex(r.file, version)));
-      return new Response(new Uint8Array(body), { headers: headers(r.type, { "Cache-Control": "no-cache" }) });
+    try {
+      if (r.kind === "index") {
+        const body = indexCache && app.isPackaged ? indexCache : (indexCache = Buffer.from(renderIndex(r.file, version)));
+        return new Response(req.method === "HEAD" ? null : viewOf(body), { headers: headers(r.type, { "Cache-Control": "no-cache" }) });
+      }
+      const data = req.method === "HEAD" ? null : viewOf(await fs.promises.readFile(r.file));
+      return new Response(data, { headers: headers(r.type, r.immutable ? { "Cache-Control": "public, max-age=31536000, immutable" } : {}) });
+    } catch {
+      return new Response("not found", { status: 404, headers: headers("text/plain; charset=utf-8") });
     }
-    const data = await fs.promises.readFile(r.file);
-    return new Response(new Uint8Array(data), { headers: headers(r.type, r.immutable ? { "Cache-Control": "public, max-age=31536000, immutable" } : {}) });
   });
 }
 
@@ -498,29 +518,44 @@ function registerIpc() {
   });
 
   ipcMain.handle("harness:notify", (e, title: unknown, body: unknown) => {
-    if (!trusted(e) || typeof title !== "string" || !Notification.isSupported()) return false;
-    const n = new Notification({ title: title.slice(0, 200), body: typeof body === "string" ? body.slice(0, 1000) : "", silent: false, icon: notifyIcon });
+    if (!trusted(e) || typeof title !== "string") return false;
     const win = BrowserWindow.fromWebContents(e.sender);
+    const cleanTitle = title.slice(0, 200);
+    const cleanBody = typeof body === "string" ? body.slice(0, 1000) : "";
+    if (!Notification.isSupported()) {
+      return showCard(cleanTitle, cleanBody).then((clicked) => (clicked && focusWindow(win), clicked));
+    }
+    const n = new Notification({ title: cleanTitle, body: cleanBody, silent: false, icon: notifyIcon });
     // Held until clicked or closed: a garbage-collected Notification loses its click handler on macOS.
     live.add(n);
     return new Promise<boolean>((resolve) => {
-      n.on("click", () => {
+      let settled = false;
+      const done = (v: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guardTimer);
         live.delete(n);
+        resolve(v);
+      };
+      // Guard desktop environments that never emit `close`.
+      const guardTimer = setTimeout(() => done(false), 30_000);
+      guardTimer.unref?.();
+      n.on("click", () => {
         focusWindow(win);
-        resolve(true);
+        done(true);
       });
       let failed = false;
       n.on("close", () => {
-        live.delete(n);
-        if (!failed) resolve(false); // macOS also sends close after failed; the card decides then
+        if (!failed) done(false); // macOS also sends close after failed; the card decides then
       });
       // macOS refuses notifications from apps without a Developer ID signature (dev and ad-hoc builds).
       n.on("failed", () => {
         failed = true;
+        clearTimeout(guardTimer);
         live.delete(n);
         showCard(n.title, n.body).then((clicked) => {
           if (clicked) focusWindow(win);
-          resolve(clicked);
+          done(clicked);
         });
       });
       if (isMac && win && !win.isFocused()) app.dock?.bounce("informational");
@@ -627,18 +662,24 @@ if (!app.requestSingleInstanceLock()) {
     if (app.isReady()) focusMain();
   });
 
-  app.whenReady().then(() => {
-    hardenContents();
-    if (isMac && !app.isPackaged && !appIcon.isEmpty()) app.dock?.setIcon(appIcon); // dev runs show Electron's icon otherwise
-    registerProtocol();
-    registerIpc();
-    buildMenu();
-    startSidecar(); // in parallel with the window loading
-    startUpdater((s) => broadcast("harness:events", [{ t: "update", ...s }]));
-    createWindow();
-    openFolders([...pendingFolders.splice(0), ...folderArgs(argv)]);
-    app.on("activate", () => windows.size === 0 && createWindow());
-  });
+  app.whenReady()
+    .then(() => {
+      hardenContents();
+      if (isMac && !app.isPackaged && !appIcon.isEmpty()) app.dock?.setIcon(appIcon); // dev runs show Electron's icon otherwise
+      if (!devUrl) registerProtocol();
+      registerIpc();
+      buildMenu();
+      startSidecar(); // in parallel with the window loading
+      startUpdater((s) => broadcast("harness:events", [{ t: "update", ...s }]));
+      createWindow();
+      openFolders([...pendingFolders.splice(0), ...folderArgs(argv)]);
+      app.on("activate", () => windows.size === 0 && createWindow());
+    })
+    .catch((err) => {
+      console.error("[harness] startup failed:", err);
+      dialog.showErrorBox("Tandem failed to start", String(err?.message ?? err));
+      app.exit(1);
+    });
 
   app.on("window-all-closed", () => {
     if (!isMac) app.quit();
@@ -646,6 +687,7 @@ if (!app.requestSingleInstanceLock()) {
 
   let quitting = false;
   app.on("will-quit", (e) => {
+    for (const c of cards.splice(0)) if (!c.isDestroyed()) c.destroy();
     if (quitting || !sidecar) return;
     e.preventDefault();
     quitting = true;

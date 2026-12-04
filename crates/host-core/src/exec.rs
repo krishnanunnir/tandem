@@ -64,14 +64,16 @@ fn kill_group(pid: u32, hard: bool) {
     }
 }
 
-/// SIGTERM the group now, SIGKILL it after the grace period.
+/// SIGTERM the group now, SIGKILL it after the grace period if still running.
 fn terminate(h: &Arc<Handle>) {
     kill_group(h.pid, false);
     let h = h.clone();
     thread::spawn(move || {
         thread::sleep(KILL_GRACE);
-        // The group id stays reserved while any member lives, so this reaches stragglers only.
-        kill_group(h.pid, true);
+        // Never SIGKILL after the process was reaped: the PGID may already be recycled.
+        if !h.done.load(Ordering::SeqCst) {
+            kill_group(h.pid, true);
+        }
     });
 }
 
@@ -145,7 +147,8 @@ fn windows_bash() -> Option<std::path::PathBuf> {
 fn shell(command: &str) -> Command {
     #[cfg(windows)]
     {
-        if let Some(bash) = windows_bash() {
+        static BASH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+        if let Some(bash) = BASH.get_or_init(windows_bash) {
             let mut c = Command::new(bash);
             c.arg("-c").arg(command);
             return c;
@@ -156,7 +159,8 @@ fn shell(command: &str) -> Command {
     }
     #[cfg(not(windows))]
     {
-        let bash = if Path::new("/bin/bash").exists() { "/bin/bash" } else { "bash" };
+        static BASH: OnceLock<&'static str> = OnceLock::new();
+        let bash = *BASH.get_or_init(|| if Path::new("/bin/bash").exists() { "/bin/bash" } else { "bash" });
         let mut c = Command::new(bash);
         c.arg("-c").arg(command);
         c

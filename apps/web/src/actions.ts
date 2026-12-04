@@ -3,6 +3,7 @@
 import { app, toast } from "./store";
 import { call } from "./transport";
 import type { ChildInfo, Mode, ModelsList, State } from "./types";
+import { composer } from "./components/composerApi";
 
 export const MODE_INFO: Record<Mode, { label: string; icon: string; desc: string }> = {
   ask: { label: "Ask before edits", icon: "shield", desc: "Reads run freely inside the project. Tandem asks before editing files or running commands." },
@@ -13,8 +14,9 @@ export const MODE_INFO: Record<Mode, { label: string; icon: string; desc: string
 export const MODE_ORDER: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
 
 const pid = () => app.v.activeId ?? undefined;
+const rootPid = () => app.projectOf(app.v.activeId) ?? undefined;
 
-/** Project-scoped call on the active project. */
+/** Project-scoped call on the active view (or its child host). */
 export function pcall<T = any>(method: string, params: object = {}): Promise<T> {
   return call<T>(method, { projectId: pid(), ...params });
 }
@@ -29,6 +31,11 @@ export async function act<T = any>(method: string, params: object = {}, okMsg?: 
     toast(/unknown method/i.test(e?.message ?? "") ? `Not available in this version (${method})` : e?.message ?? String(e));
     return null;
   }
+}
+
+/** Project-level action (always targets the owning project even when a child/side session is active). */
+export async function projectAct<T = any>(method: string, params: object = {}, okMsg?: string): Promise<T | null> {
+  return act<T>(method, { projectId: rootPid(), ...params }, okMsg);
 }
 
 export function applyState(st: State | null | undefined) {
@@ -53,20 +60,24 @@ export function cycleMode() {
   return setMode(MODE_ORDER[(i + 1) % 3]);
 }
 
-export function sendText(text: string, opts: { as?: "steer" | "followUp"; images?: { data: string; mimeType: string }[]; urls?: string[] } = {}) {
+/** Returns true if the message was accepted for sending (false if blocked so the composer keeps the draft). */
+export function sendText(text: string, opts: { as?: "steer" | "followUp"; images?: { data: string; mimeType: string }[]; urls?: string[] } = {}): boolean {
   const ps = app.active;
-  if (!ps) return;
+  if (!ps) {
+    toast("Open a project folder first");
+    return false;
+  }
   // `!cmd` runs a shell command in the project (output joins the context); `!!cmd` keeps it out.
   const sh = /^(!!?)\s*([\s\S]+)$/.exec(text.trim());
   if (sh && !opts.images?.length) {
     pcall("bash", { command: sh[2], exclude: sh[1] === "!!" }).catch((e) => toast(e.message));
-    return;
+    return true;
   }
   const v = ps.getSnapshot();
   if (!v.state?.model) {
     openSettings("models");
-    toast("Add an API key first");
-    return;
+    toast("Add an API key or model first");
+    return false;
   }
   if (opts.urls?.length) ps.expectImages(text, opts.urls);
   const wasBusy = v.busy;
@@ -79,6 +90,7 @@ export function sendText(text: string, opts: { as?: "steer" | "followUp"; images
       toast(e.message);
       if (!wasBusy) ps.markSendFailed();
     });
+  return true;
 }
 
 export async function stop() {
@@ -102,20 +114,61 @@ async function leaveChild() {
 
 /** The project's session is busy: open this one in a host of its own so that turn keeps running, as Claude does. */
 async function openSide(path?: string) {
-  const c = await act<ChildInfo>("session.openSide", path ? { path } : {});
+  const c = await projectAct<ChildInfo>("session.openSide", path ? { path } : {});
   if (!c) return false;
   app.setChildren([...app.v.children.filter((x) => x.id !== c.id), c]);
   await app.activate(c.id);
   return true;
 }
 
-export async function newSession() {
-  await leaveChild();
-  const ps = app.active;
-  if (!ps) return;
-  if (ps.getSnapshot().busy) return void (await openSide());
-  const st = await act<State>("session.new");
-  if (st) applyState(st);
+let newSessionInflight: Promise<void> | null = null;
+
+export function newSession(): Promise<void> {
+  if (newSessionInflight) return newSessionInflight;
+  const cur = app.active;
+  if (!cur) return Promise.resolve();
+  const snap = cur.getSnapshot();
+  // Already on an empty, idle session: focus the composer right away with zero RPC or flicker.
+  if (snap.loaded && !snap.hasItems && !snap.busy && !snap.approvals.length) {
+    composer.focus();
+    return Promise.resolve();
+  }
+  let done = false;
+  const run = (async () => {
+    try {
+      const curChild = app.child(app.v.activeId);
+      if (curChild && app.project(curChild.parentId).getSnapshot().busy) {
+        // Parent is busy: open a fresh side session directly without flashing the parent transcript.
+        const prevId = curChild.side && !snap.busy ? curChild.id : null;
+        if (prevId && app.v.children.length >= 8) await call("children.stop", { id: prevId }).catch(() => {});
+        const ok = await openSide();
+        if (ok && prevId && app.child(prevId)) call("children.stop", { id: prevId }).catch(() => {});
+        requestAnimationFrame(() => composer.focus());
+        return;
+      }
+      await leaveChild();
+      const ps = app.active;
+      if (!ps) return;
+      const pv = ps.getSnapshot();
+      if (pv.busy) {
+        await openSide();
+        requestAnimationFrame(() => composer.focus());
+        return;
+      }
+      if (pv.loaded && !pv.hasItems && !pv.approvals.length) {
+        composer.focus();
+        return;
+      }
+      const st = await act<State>("session.new");
+      if (st) applyState(st);
+      requestAnimationFrame(() => composer.focus());
+    } finally {
+      done = true;
+      newSessionInflight = null;
+    }
+  })();
+  if (!done) newSessionInflight = run;
+  return run;
 }
 
 /** Resolves to true when the session was opened (the sidebar keeps its optimistic highlight only then). */
@@ -135,9 +188,13 @@ export async function openSession(path: string): Promise<boolean> {
 }
 
 export async function renameSession(name: string, path?: string) {
-  const st = await act<State>("session.rename", path ? { name, path } : { name });
+  const st = path
+    ? await projectAct<State>("session.rename", { name, path })
+    : await act<State>("session.rename", { name });
   if (st) {
-    applyState(st);
+    if (!path) applyState(st);
+    const parent = rootPid();
+    if (parent) app.project(parent).bumpSessions();
     app.active?.bumpSessions();
   }
 }
@@ -180,7 +237,6 @@ type UiCmd =
   | { t: "rewind" }
   | { t: "rename" }
   | { t: "workpanel"; tab?: string }
-  | { t: "openFolder" }
   | { t: "sidebar" };
 
 const uiListeners = new Set<(c: UiCmd) => void>();

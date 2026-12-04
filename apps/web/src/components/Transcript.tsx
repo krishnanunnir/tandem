@@ -3,12 +3,13 @@ import { Icon } from "../icons";
 import { markdown } from "../markdown";
 import { hydrateViz } from "../viz";
 import { useTheme } from "../theme";
-import { app } from "../store";
-import type { Item, ProjectView } from "../store";
+import { app, useProject } from "../store";
+import type { Item } from "../store";
 import type { ApprovalReq } from "../types";
 import { act, approve, openSettings, sendText, setMode, ui } from "../actions";
 import { copyText, cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
+import { composer } from "./composerApi";
 import { CommandGroup, ToolRow, toolRuns } from "./Tools";
 import { activitySummary, blocks } from "../steps";
 import type { Step } from "../steps";
@@ -171,9 +172,10 @@ const NoteRow = memo(function NoteRow({ it }: { it: Extract<Item, { kind: "note"
 });
 
 const CustomRow = memo(function CustomRow({ it }: { it: Extract<Item, { kind: "custom" }> }) {
+  const html = useMemo(() => markdown(it.text), [it.text]);
   return (
     <div className="msg-assistant turn done-row">
-      <div className="md" dangerouslySetInnerHTML={{ __html: markdown(it.text) }} />
+      <div className="md" dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 });
@@ -303,7 +305,7 @@ function PlanBar() {
           className="btn"
           onClick={() => {
             app.active?.hidePlanBar();
-            document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+            composer.focus();
           }}
         >
           Keep planning
@@ -315,7 +317,8 @@ function PlanBar() {
 
 // ---------------------------------------------------------------- transcript
 
-export function Transcript({ view }: { view: ProjectView }) {
+export function Transcript({ projectId }: { projectId: string }) {
+  const view = useProject(projectId);
   const scroller = useRef<HTMLDivElement>(null);
   const col = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -349,13 +352,17 @@ export function Transcript({ view }: { view: ProjectView }) {
   }, []);
 
   const onClick = useCallback((e: React.MouseEvent) => {
-    const b = (e.target as HTMLElement).closest("[data-copy-code]");
-    if (!b) return;
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-copy-code]");
+    if (!b || b.dataset.copied === "1") return;
     const code = b.closest(".codeblock")?.querySelector("pre")?.textContent ?? "";
     copyText(code);
     const prev = b.innerHTML;
+    b.dataset.copied = "1";
     b.textContent = "Copied";
-    setTimeout(() => (b.innerHTML = prev), 1200);
+    setTimeout(() => {
+      b.innerHTML = prev;
+      delete b.dataset.copied;
+    }, 1200);
   }, []);
 
   // "Save plan" goes under the last text block of each turn only.
@@ -373,7 +380,12 @@ export function Transcript({ view }: { view: ProjectView }) {
     return ids;
   }, [view.items, planMode, view.busy]);
 
-  const itemBlocks = useMemo(() => blocks(view.items), [view.items]);
+  const prevBlocks = useRef<(Item | Step[])[]>([]);
+  const itemBlocks = useMemo(() => {
+    const next = blocks(view.items, prevBlocks.current);
+    prevBlocks.current = next;
+    return next;
+  }, [view.items]);
   const approvals: ApprovalReq[] = view.approvals;
   const top = approvals[approvals.length - 1];
 

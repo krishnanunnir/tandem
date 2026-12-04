@@ -51,6 +51,9 @@ const watchdog = setTimeout(() => {
   try { app?.process().kill("SIGKILL"); } catch {}
   process.exit(1);
 }, 150_000);
+const launchEnv = { ...process.env };
+delete launchEnv.ELECTRON_RUN_AS_NODE;
+
 for (let attempt = 1; ; attempt++) {
   t0 = performance.now();
   try {
@@ -60,7 +63,7 @@ for (let attempt = 1; ; attempt++) {
       // macOS CI has no unlocked login keychain: a real keychain call would wait on a prompt.
       args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []), appDir, proj],
       env: {
-        ...process.env,
+        ...launchEnv,
         HOME: home,
         HARNESS_HOME: path.join(home, ".harness"),
         HARNESS_USER_DATA: path.join(tmp, `userData-${attempt}`),
@@ -146,7 +149,7 @@ try {
         }
       });
     });
-    const r = await window.harness.call("prompt", { projectId: pid, text: "hello" });
+    const r = await window.harness.call("prompt", { projectId: pid, text: "hello, please go through this repository and make it super easy to use and fast" });
     await done;
     return { status: r.status, kinds: [...new Set(seen)], text };
   }, projects[0].id);
@@ -155,6 +158,24 @@ try {
   assert.match(streamed.text, /offline demo model/);
 
   step("stream ok");
+  // Auto-naming: demo session gets a crisp <= 5 word title in Topbar & Sidebar
+  const titled = await win.evaluate(async () => {
+    for (let i = 0; i < 60; i++) {
+      const top = document.querySelector(".topbar .title")?.textContent?.trim() ?? "";
+      const row = document.querySelector(".sb-session.active .st")?.textContent?.trim() ?? "";
+      if (top && top !== "New session" && row && top === row && top.split(/\s+/).length <= 5) return { top, row };
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return {
+      top: document.querySelector(".topbar .title")?.textContent?.trim() ?? "",
+      row: document.querySelector(".sb-session.active .st")?.textContent?.trim() ?? "",
+    };
+  });
+  assert.ok(titled.top && titled.top !== "New session", `expected session title, got "${titled.top}"`);
+  assert.equal(titled.row, titled.top, `sidebar title "${titled.row}" should match topbar "${titled.top}"`);
+  assert.ok(titled.top.split(/\s+/).length <= 5, `title should be <= 5 words, got "${titled.top}"`);
+  step(`naming ok (${titled.top})`);
+
   // Security posture
   const sec = await win.evaluate(async () => {
     const r = await fetch("/index.html");
@@ -204,6 +225,9 @@ try {
     find(Menu.getApplicationMenu().items).click();
   });
   assert.equal(await win.evaluate(() => Promise.race([window.__menu, new Promise((r) => setTimeout(() => r("(no menu action within 10s)"), 10_000))])), "palette");
+  // Verify the renderer actually wired onMenu and opened the Command Palette modal.
+  await win.waitForSelector('.modal input[placeholder*="Search"], .palette', { timeout: 5000 });
+  await win.keyboard.press("Escape");
   step("menu ok");
 
   const shot = process.env.E2E_SCREENSHOT || path.join(tmp, "window.png");
@@ -224,6 +248,7 @@ try {
   step("closing");
   await Promise.race([app.close(), new Promise((r) => setTimeout(r, 10_000))]);
   clearTimeout(watchdog);
+  if (process.env.E2E_SCREENSHOT) fs.rmSync(tmp, { recursive: true, force: true });
   step("closed");
 }
 process.exit(0);

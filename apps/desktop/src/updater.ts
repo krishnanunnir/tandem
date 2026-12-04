@@ -33,8 +33,12 @@ function applyChannel(ch: Channel) {
 
 export function setChannel(ch: Channel) {
   const value: Channel = ch === "beta" ? "beta" : "latest";
-  fs.mkdirSync(path.dirname(channelFile()), { recursive: true });
-  fs.writeFileSync(channelFile(), JSON.stringify({ channel: value }));
+  try {
+    fs.mkdirSync(path.dirname(channelFile()), { recursive: true });
+    fs.writeFileSync(channelFile(), JSON.stringify({ channel: value }));
+  } catch (err: any) {
+    console.error(`[updater] could not save channel: ${err?.message ?? err}`);
+  }
   applyChannel(value);
   return value;
 }
@@ -76,7 +80,9 @@ export function startUpdater(send: (s: UpdateStatus) => void) {
   };
   updater.on("error", (err: any) => send(noFeed(err) ? { state: "none" } : { state: "error", message: String(err?.message ?? err).slice(0, 300) }));
   const check = () => updater.checkForUpdates().catch(() => {});
-  setTimeout(check, Number(process.env.HARNESS_UPDATE_DELAY_MS) || 15_000);
+  const rawDelay = process.env.HARNESS_UPDATE_DELAY_MS;
+  const delayMs = rawDelay !== undefined && Number.isFinite(Number(rawDelay)) && Number(rawDelay) >= 0 ? Number(rawDelay) : 15_000;
+  setTimeout(check, delayMs).unref();
   setInterval(check, 6 * 60 * 60 * 1000).unref();
 }
 

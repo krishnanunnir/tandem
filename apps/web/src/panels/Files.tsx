@@ -74,6 +74,12 @@ export default function Files({ view }: { view: ProjectView }) {
   }, [view.id, key]);
 
   useEffect(() => {
+    setOpen(new Set());
+    setSel(null);
+    setFile(null);
+  }, [view.id]);
+
+  useEffect(() => {
     if (!sel) return setFile(null);
     let off = false;
     setFile(null);
@@ -86,7 +92,7 @@ export default function Files({ view }: { view: ProjectView }) {
     return () => {
       off = true;
     };
-  }, [sel]);
+  }, [view.id, sel]);
 
   return (
     <div className={cx("files", sel && "has-sel")}>
@@ -105,11 +111,19 @@ export default function Files({ view }: { view: ProjectView }) {
           <div className="lbl">
             <span className="fv-path">{"\u200e" + sel + "\u200e"}</span>
             <span className="fv-acts">
-              <button className="copy-btn" title="Mention in message" onClick={() => (composer.set((composer.get() ? composer.get() + " " : "") + "@" + sel + " "), composer.focus())}>
+              <button
+                className="copy-btn"
+                title="Mention in message"
+                onClick={() => {
+                  const ref = "@" + (/\s/.test(sel) ? `"${sel}"` : sel) + " ";
+                  composer.set((composer.get() ? composer.get() + " " : "") + ref);
+                  composer.focus();
+                }}
+              >
                 @ Mention
               </button>
               {file?.text && <CopyButton text={file.text} />}
-              <button className="icon-btn xs" onClick={() => setSel(null)} title="Close preview">
+              <button className="icon-btn xs" onClick={() => setSel(null)} title="Close preview" aria-label="Close preview">
                 <Icon name="x" />
               </button>
             </span>

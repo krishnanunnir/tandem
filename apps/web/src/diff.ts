@@ -12,24 +12,46 @@ export interface DiffLine {
 export function lineDiff(oldText: string, newText: string): DiffLine[] {
   const a = oldText.split("\n");
   const b = newText.split("\n");
-  const n = a.length;
-  const m = b.length;
-  if (n * m > 400_000) return [...a.map((s) => ({ t: "del" as const, s })), ...b.map((s) => ({ t: "add" as const, s }))];
-  const T = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = a[i] === b[j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
-  const out: DiffLine[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      out.push({ t: "same", s: a[i] });
-      i++;
-      j++;
-    } else if (T[i + 1][j] >= T[i][j + 1]) out.push({ t: "del", s: a[i++] });
-    else out.push({ t: "add", s: b[j++] });
+  // Strip common prefix and suffix before running the O(N*M) LCS DP table.
+  let start = 0;
+  let endA = a.length;
+  let endB = b.length;
+  while (start < endA && start < endB && a[start] === b[start]) start++;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
   }
-  while (i < n) out.push({ t: "del", s: a[i++] });
-  while (j < m) out.push({ t: "add", s: b[j++] });
+  const out: DiffLine[] = [];
+  for (let k = 0; k < start; k++) out.push({ t: "same", s: a[k] });
+  const n = endA - start;
+  const m = endB - start;
+  if (n * m > 400_000) {
+    for (let i = start; i < endA; i++) out.push({ t: "del", s: a[i] });
+    for (let j = start; j < endB; j++) out.push({ t: "add", s: b[j] });
+  } else if (n > 0 && m > 0) {
+    const T = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        T[i][j] = a[start + i] === b[start + j] ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[start + i] === b[start + j]) {
+        out.push({ t: "same", s: a[start + i] });
+        i++;
+        j++;
+      } else if (T[i + 1][j] >= T[i][j + 1]) out.push({ t: "del", s: a[start + i++] });
+      else out.push({ t: "add", s: b[start + j++] });
+    }
+    while (i < n) out.push({ t: "del", s: a[start + i++] });
+    while (j < m) out.push({ t: "add", s: b[start + j++] });
+  } else {
+    for (let i = start; i < endA; i++) out.push({ t: "del", s: a[i] });
+    for (let j = start; j < endB; j++) out.push({ t: "add", s: b[j] });
+  }
+  for (let k = endA; k < a.length; k++) out.push({ t: "same", s: a[k] });
   return out;
 }
 

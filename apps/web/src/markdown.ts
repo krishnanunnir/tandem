@@ -23,20 +23,21 @@ export function langForPath(path: string) {
   return EXT_LANG[ext] ?? "";
 }
 
+const TOKEN_TAIL =
+  "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)" +
+  "|\\b(\\d+(?:\\.\\d+)?)\\b" +
+  "|\\b([A-Za-z_][\\w]*)(?=\\s*\\()" +
+  "|\\b([A-Za-z_]\\w*)\\b";
+// Precompiled once: an unclosed /* or <!-- runs to the end of input, so highlighting stays O(n).
+const RX_HASH = new RegExp("(#.*$)" + TOKEN_TAIL, "gm");
+const RX_SLASH = new RegExp("(\\/\\/.*$|\\/\\*[\\s\\S]*?(?:\\*\\/|$(?![\\s\\S]))|<!--[\\s\\S]*?(?:-->|$(?![\\s\\S])))" + TOKEN_TAIL, "gm");
+
 export function highlight(code: string, lang?: string) {
   lang = (lang || "").toLowerCase();
   if (["", "text", "txt", "plain", "diff", "md", "markdown"].includes(lang)) return esc(code);
   if (code.length > 200_000) return esc(code);
-  const hash = HASH_COMMENT.has(lang);
-  const rx = new RegExp(
-    // An unclosed /* or <!-- runs to the end of the input (as in an editor), so it is scanned once, not once per opener.
-    (hash ? "(#.*$)" : "(\\/\\/.*$|\\/\\*[\\s\\S]*?(?:\\*\\/|$(?![\\s\\S]))|<!--[\\s\\S]*?(?:-->|$(?![\\s\\S])))") +
-      "|(\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'|`(?:\\\\.|[^`\\\\])*`)" +
-      "|\\b(\\d+(?:\\.\\d+)?)\\b" +
-      "|\\b([A-Za-z_][\\w]*)(?=\\s*\\()" +
-      "|\\b([A-Za-z_]\\w*)\\b",
-    "gm",
-  );
+  const rx = HASH_COMMENT.has(lang) ? RX_HASH : RX_SLASH;
+  rx.lastIndex = 0;
   let out = "";
   let last = 0;
   let m: RegExpExecArray | null;

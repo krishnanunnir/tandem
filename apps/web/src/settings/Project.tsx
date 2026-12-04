@@ -138,7 +138,16 @@ function UpdatesSection() {
         {channel === "beta" ? "Beta receives pre-release builds before they reach Stable." : "Stable receives published releases only."}
       </p>
       <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-        <button className="btn" onClick={() => (setStatus("Checking…"), desktop.checkUpdate())}>Check for updates</button>
+        <button
+          className="btn"
+          onClick={async () => {
+            setStatus("Checking…");
+            const started = await desktop.checkUpdate?.().catch(() => false);
+            if (!started) setStatus("Updates are available in packaged builds only");
+          }}
+        >
+          Check for updates
+        </button>
         <span className="muted">{status}</span>
       </div>
     </>

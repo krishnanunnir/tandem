@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shortAgo, skillCommands } from "../src/util.ts";
+import { shortAgo, shortTitle, skillCommands } from "../src/util.ts";
 
 test("shortAgo buckets ages for sidebar rows", () => {
   const now = Date.UTC(2026, 10, 30, 12);
@@ -21,4 +21,14 @@ test("skillCommands: skills join the / menu and send /name args to the agent", (
   cmds[0].run("");
   assert.deepEqual(sent, ["/pdf report.pdf", "/pdf"]);
   assert.deepEqual(skillCommands(undefined, [], () => {}), []);
+});
+
+test("shortTitle turns verbose prompts into crisp 4-5 word titles", () => {
+  assert.equal(shortTitle(""), "");
+  assert.equal(shortTitle("(no messages)"), "");
+  assert.equal(shortTitle("Go through the repo and make it super easy to use and clean and fast"), "Go through the repo");
+  assert.equal(shortTitle("Hey, please help me fix the login redirect bug after OAuth sign in."), "Fix the login redirect bug");
+  assert.equal(shortTitle("Add dark mode contrast fixes for buttons"), "Add dark mode contrast fixes");
+  assert.equal(shortTitle("/review src/auth.ts"), "/review src/auth.ts");
+  assert.equal(shortTitle("Check https://example.com/foo/bar for broken links in docs"), "Check for broken links");
 });

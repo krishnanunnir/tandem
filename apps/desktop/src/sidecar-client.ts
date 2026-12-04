@@ -189,11 +189,12 @@ export class SidecarClient extends EventEmitter {
     child.stdout!.setEncoding("utf8");
     child.stdout!.on("data", (chunk: string) => {
       buf += chunk;
-      if (buf.length > MAX_LINE && !buf.includes("\n")) buf = ""; // runaway line: drop it
+      let pos = 0;
       let nl: number;
-      while ((nl = buf.indexOf("\n")) >= 0) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
+      while ((nl = buf.indexOf("\n", pos)) >= 0) {
+        const len = nl - pos;
+        const line = len > MAX_LINE ? "" : buf.slice(pos, nl);
+        pos = nl + 1;
         if (!line.trim()) continue;
         let msg: any;
         try {
@@ -209,6 +210,8 @@ export class SidecarClient extends EventEmitter {
           this.setStatus({ state: "ready", pid: child.pid, startupMs: Math.round(performance.now() - started) });
         } else this.onMessage(msg);
       }
+      if (pos > 0) buf = buf.slice(pos);
+      if (buf.length > MAX_LINE) buf = ""; // runaway line without newline: drop it
     });
     child.stderr!.setEncoding("utf8");
     child.stderr!.on("data", (s: string) => this.emit("stderr", s));

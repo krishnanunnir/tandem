@@ -1,5 +1,7 @@
 node_modules/
 .harness/
+.impeccable/
+.DS_Store
 *.log
 .claude/worktrees/
 target/

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import type { ProjectView } from "../store";
-import { cx, storage } from "../util";
+import { cx, MOD, storage } from "../util";
 
 const Changes = lazy(() => import("./Changes"));
 const Files = lazy(() => import("./Files"));
@@ -17,26 +17,32 @@ const TABS: [string, string, string][] = [
   ["agents", "Agents", "users"],
 ];
 
+const wpClamp = (w: number) => Math.round(Math.min(Math.max(320, innerWidth * 0.62), Math.max(300, w)));
+
 export default function WorkPanel({ view, tab, onTab, onClose }: { view: ProjectView; tab: string; onTab: (t: string) => void; onClose: () => void }) {
-  const [width, setWidth] = useState(() => storage.get("panelWidth", 440));
-  const drag = useRef<{ x: number; w: number } | null>(null);
+  // Resizable: write straight to --wp-w during drag (zero React re-renders per frame), save on release.
+  const [width, setWidth] = useState(() => wpClamp(storage.get("panelWidth", 440)));
+  const aside = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; w: number; cur: number } | null>(null);
 
   const onDown = (e: React.PointerEvent) => {
     e.preventDefault();
-    drag.current = { x: e.clientX, w: width };
+    drag.current = { x: e.clientX, w: width, cur: width };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
     document.body.classList.add("resizing");
   };
   const onMove = (e: React.PointerEvent) => {
     if (!drag.current) return;
-    const max = Math.max(320, innerWidth * 0.62);
-    setWidth(Math.round(Math.min(max, Math.max(300, drag.current.w + (drag.current.x - e.clientX)))));
+    drag.current.cur = wpClamp(drag.current.w + (drag.current.x - e.clientX));
+    aside.current?.style.setProperty("--wp-w", drag.current.cur + "px");
   };
   const onUp = () => {
     if (!drag.current) return;
+    const w = drag.current.cur;
     drag.current = null;
     document.body.classList.remove("resizing");
-    storage.set("panelWidth", width);
+    setWidth(w);
+    storage.set("panelWidth", w);
   };
 
   const active = TABS.some((t) => t[0] === tab) ? tab : "changes";
@@ -45,7 +51,7 @@ export default function WorkPanel({ view, tab, onTab, onClose }: { view: Project
   // position, expanded rows and fetched data instead of re-rendering from scratch.
   const [seen, setSeen] = useState<Set<string>>(() => new Set([active]));
   useEffect(() => setSeen((s) => (s.has(active) ? s : new Set(s).add(active))), [active]);
-  const runs = view.items.reduce((n, it) => n + (it.kind === "bash" ? 1 : it.kind === "tools" ? it.tools.filter((t) => t.name === "bash").length : 0), 0);
+  const runs = view.bashCount;
   const ids = TABS.map((t) => t[0]);
   const onKey = (e: React.KeyboardEvent) => {
     const i = ids.indexOf(active);
@@ -64,7 +70,7 @@ export default function WorkPanel({ view, tab, onTab, onClose }: { view: Project
     ) : null;
 
   return (
-    <aside className="wp" style={{ "--wp-w": width + "px" } as React.CSSProperties} aria-label="Work panel">
+    <aside className="wp" ref={aside} style={{ "--wp-w": width + "px" } as React.CSSProperties} aria-label="Work panel">
       <div className="wp-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={() => (setWidth(440), storage.set("panelWidth", 440))} title="Drag to resize" />
       <div className="wp-tabs" role="tablist" onKeyDown={onKey}>
         {TABS.map(([k, label, icon]) => (
@@ -76,7 +82,7 @@ export default function WorkPanel({ view, tab, onTab, onClose }: { view: Project
           </button>
         ))}
         <div className="grow" />
-        <button className="icon-btn sm" onClick={onClose} title="Close panel (⌘J)" aria-label="Close work panel">
+        <button className="icon-btn sm" onClick={onClose} title={`Close panel (${MOD}J)`} aria-label="Close work panel">
           <Icon name="x" />
         </button>
       </div>

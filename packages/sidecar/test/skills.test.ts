@@ -65,6 +65,7 @@ test("discovery: user skills always, project .claude/skills once trusted", async
 });
 
 test("the agent sees the skill list and loads one with the Skill tool, without asking", async () => {
+  await call("session.rename", { name: "Skills test" });
   await call("mode.set", { mode: "ask" });
   let sys = "";
   faux.setResponses([

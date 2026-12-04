@@ -89,7 +89,7 @@ npm run demo           # or try it in the browser with an offline demo model (no
 npm start -- ~/code/app  # browser UI for a specific project
 ```
 
-Installers for your platform: `npm -w @harness/desktop run dist`.
+Installers for your platform: `npm run dist`.
 
 ## Getting started
 
@@ -101,7 +101,8 @@ Installers for your platform: `npm -w @harness/desktop run dist`.
 | Shortcut | Action |
 |---|---|
 | ⌘K | Command palette |
-| ⌘⇧O | New session |
+| ⌘N or ⌘⇧O | New session |
+| ⌘O | Open folder |
 | ⌘J | Toggle the Work Panel |
 | ⌘B | Toggle the sidebar |
 | ⌘M | Choose a model |
@@ -174,9 +175,10 @@ Streaming tokens are batched to one write and at most one paint per animation fr
 ## Development
 
 ```bash
-npm test                         # sidecar + desktop tests (node:test, scripted fake model)
+npm run dev                      # sidecar + Vite dev server with hot reload (add -- --demo for no API key)
+npm test                         # sidecar + desktop + web tests (node:test, scripted fake model)
+npm run test:all                 # all JS/TS tests + Rust host-core tests
 cargo test -p host-core          # Rust policy, sandbox and protocol tests
-npm -w @harness/web run dev      # Vite dev server (proxies /api to a running sidecar)
 xvfb-run -a node apps/desktop/test/e2e.mjs   # the real Electron app, end to end
 ```
 

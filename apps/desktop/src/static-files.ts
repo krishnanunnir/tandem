@@ -58,6 +58,16 @@ function isFile(p: string) {
   return fs.statSync(p, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
+const realRootCache = new Map<string, string>();
+function cachedRealRoot(root: string): string {
+  let r = realRootCache.get(root);
+  if (!r) {
+    r = fs.realpathSync(root);
+    realRootCache.set(root, r);
+  }
+  return r;
+}
+
 /**
  * Map a URL pathname (already stripped of origin/query) to a file under `root`.
  * Extension-less paths that don't exist fall back to index.html (SPA routes).
@@ -71,7 +81,7 @@ export function resolveStatic(root: string, pathname: string): Resolved {
   }
   if (rel.includes("\0")) return { kind: "forbidden" };
   rel = rel.replace(/\\/g, "/").replace(/^\/+/, "");
-  const realRoot = fs.realpathSync(root);
+  const realRoot = cachedRealRoot(root);
   const index = path.join(realRoot, "index.html");
   if (rel === "" || rel === "index.html") return { kind: "index", file: index, type: TYPES[".html"] };
 

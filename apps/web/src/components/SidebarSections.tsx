@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { DragEvent, ReactNode } from "react";
 import { Icon } from "../icons";
-import { act } from "../actions";
+import { projectAct } from "../actions";
 import type { Section, SessionInfo } from "../types";
 import { cx } from "../util";
 import { askText, Popover } from "./common";
@@ -15,7 +15,7 @@ const SECTION_MIME = "application/x-tandem-section";
 export async function newSection(): Promise<Section[] | null> {
   const name = await askText("New section");
   if (!name?.trim()) return null;
-  return act<Section[]>("sections.create", { name: name.trim() });
+  return projectAct<Section[]>("sections.create", { name: name.trim() });
 }
 
 /** Props that make a session row draggable onto a section. */
@@ -70,7 +70,7 @@ export function Zone({ section, pinned, sections, onMoved, onSections, limit, cl
         e.preventDefault();
         const path = e.dataTransfer.getData(SESSION_MIME);
         if (path) {
-          const l = await act<SessionInfo[]>("session.flags", pinned ? { path, limit, pinned: true } : { path, limit, section: section?.id ?? null, pinned: false });
+          const l = await projectAct<SessionInfo[]>("session.flags", pinned ? { path, limit, pinned: true } : { path, limit, section: section?.id ?? null, pinned: false });
           if (l) onMoved(l);
           return;
         }
@@ -78,7 +78,7 @@ export function Zone({ section, pinned, sections, onMoved, onSections, limit, cl
         if (!section || !id || id === section.id) return;
         const ids = sections.map((x) => x.id).filter((x) => x !== id);
         ids.splice(ids.indexOf(section.id) + (d === "after" ? 1 : 0), 0, id);
-        const l = await act<Section[]>("sections.reorder", { ids });
+        const l = await projectAct<Section[]>("sections.reorder", { ids });
         if (l) onSections(l);
       }}
     >
@@ -100,7 +100,7 @@ export function SectionHeader({ sec, sections, count, open, onToggle, onSections
   const i = sections.findIndex((x) => x.id === sec.id);
   const run = async (method: string, params: object) => {
     setMenu(null);
-    const l = await act<Section[]>(method, params);
+    const l = await projectAct<Section[]>(method, params);
     if (l) onSections(l);
   };
   const move = (by: number) => {

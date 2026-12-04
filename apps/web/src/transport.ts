@@ -12,12 +12,17 @@ export interface DesktopBridge {
   /** Resolves true when the user clicks the notification. */
   notify(title: string, body: string): Promise<boolean> | void;
   setBadge(n: number): void;
+  installUpdate?(): Promise<void>;
+  checkUpdate?(): Promise<boolean>;
+  getUpdateChannel?(): Promise<string>;
+  setUpdateChannel?(channel: string): Promise<string>;
   platform?: string;
 }
 
 interface HarnessBridge {
   call(method: string, params?: object): Promise<any>;
   onEvents(cb: (events: WireEvent[]) => void): () => void;
+  onMenu?(cb: (action: string) => void): () => void;
   desktop?: DesktopBridge;
 }
 
@@ -51,6 +56,7 @@ export const VERSION = (() => {
 
 const bridge: HarnessBridge | undefined = typeof window !== "undefined" ? window.harness : undefined;
 export const desktop: DesktopBridge | undefined = bridge?.desktop;
+export const onDesktopMenu = (cb: (action: string) => void): (() => void) => bridge?.onMenu?.(cb) ?? (() => {});
 
 export async function call<T = any>(method: string, params: object = {}): Promise<T> {
   try {
@@ -92,13 +98,25 @@ export const onConn = (f: (s: ConnState) => void) => {
 /** Subscribe to the event stream. Reconnects with backoff; `hello` marks each (re)open. */
 export function connect(onEvents: (events: WireEvent[]) => void): () => void {
   if (bridge) {
-    setConn("open");
+    setConn("connecting");
     // The desktop bridge has no stream handshake: send the `hello` ourselves, at start and after a sidecar restart.
-    const hello = () => bridge.call("projects.list").then((projects) => onEvents([{ t: "hello", projects }]), () => {});
+    const hello = () =>
+      bridge.call("projects.list").then(
+        (projects) => {
+          setConn("open");
+          onEvents([{ t: "hello", projects }]);
+        },
+        () => setConn("down"),
+      );
     void hello();
     return bridge.onEvents((events) => {
       onEvents(events);
-      if (events.some((e) => e.t === "sidecar" && e.state === "ready")) void hello();
+      for (const e of events) {
+        if (e.t !== "sidecar") continue;
+        if (e.state === "ready") void hello();
+        else if (e.state === "restarting" || e.state === "starting") setConn("connecting");
+        else if (e.state === "failed" || e.state === "stopped") setConn("down");
+      }
     });
   }
   let es: EventSource | null = null;

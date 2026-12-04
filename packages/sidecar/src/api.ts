@@ -12,6 +12,7 @@ import { MODES } from "./guard.ts";
 import type { Mode } from "./guard.ts";
 import type { App } from "./app.ts";
 import type { Host } from "./host.ts";
+import { liveChildHost } from "./features/children.ts";
 
 export type Params = Record<string, any>;
 type Handler = (p: Params, app: App) => unknown | Promise<unknown>;
@@ -146,7 +147,8 @@ const methods: Record<string, Handler> = {
   "thinking.set": async (p, app) => {
     const h = await host(p, app);
     const level = str(p.level, "level", 40);
-    if (level !== "off" && !(h.state().thinkingLevels ?? []).includes(level)) throw new ApiError("bad_request", `unsupported thinking level ${level}`);
+    const levels = h.session.supportsThinking() ? h.session.getAvailableThinkingLevels() : [];
+    if (level !== "off" && !levels.includes(level as any)) throw new ApiError("bad_request", `unsupported thinking level ${level}`);
     h.setThinking(level);
     return h.state();
   },
@@ -176,13 +178,19 @@ const methods: Record<string, Handler> = {
     const h = await host(p, app);
     const name = str(p.name, "name", 500);
     const file = optStr(p.path, "path", 4096);
-    if (!file || samePath(file, h.state().sessionFile)) {
+    if (!file || samePath(file, h.sessionFilePath)) {
       h.rename(name);
       return h.state();
     }
-    // Rename a session that isn't open: append pi's session-info entry to its file.
     const known = h.sessionFile(file);
     if (!known) throw new ApiError("not_found", "unknown session");
+    // If that session is open in a live child/side host, rename it in memory too so it stays in sync.
+    const child = liveChildHost(h.id, known);
+    if (child) {
+      child.rename(name);
+      return h.state();
+    }
+    // Rename a session that isn't open: append pi's session-info entry to its file.
     SessionManager.open(known).appendSessionInfo(name.trim().slice(0, 120));
     h.emit({ t: "sessions_changed" });
     return h.state();

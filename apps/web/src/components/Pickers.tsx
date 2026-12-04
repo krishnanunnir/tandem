@@ -15,7 +15,7 @@ export function ModePopover({ anchor, mode, onClose }: { anchor: HTMLElement; mo
   return (
     <Popover anchor={anchor} onClose={onClose} width={340}>
       <div className="pop-h">
-        Permission mode <span>⇧⇥ cycles</span>
+        Permission mode <span>Shift+Tab cycles</span>
       </div>
       <div className="pop-list">
         {MODE_ORDER.map((m) => (
@@ -64,10 +64,14 @@ export function ModelPopover({ anchor, state, onClose }: { anchor: HTMLElement; 
   const [sel, setSel] = useState(0);
   const [thinking, setThinking] = useState(state.thinking);
   const input = useRef<HTMLInputElement>(null);
+  const listEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
     loadModels(true).then(setData);
     setTimeout(() => input.current?.focus(), 0);
   }, []);
+  useEffect(() => {
+    listEl.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
   const providers = useMemo(() => new Map((data?.providers ?? []).map((p) => [p.id, p])), [data]);
   const items = useMemo(() => {
     if (!data) return [];
@@ -104,7 +108,7 @@ export function ModelPopover({ anchor, state, onClose }: { anchor: HTMLElement; 
           }}
         />
       </div>
-      <div className="pop-list">
+      <div className="pop-list" ref={listEl}>
         {!data && <div className="sb-empty">Loading models…</div>}
         {data && !items.length && (
           <div className="sb-empty">
@@ -228,7 +232,11 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
   const [f, setF] = useState("");
   const [sel, setSel] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => void setTimeout(() => input.current?.focus(), 0), []);
+  const listEl = useRef<HTMLDivElement>(null);
+  useEffect(() => void setTimeout(() => (input.current ?? listEl.current)?.focus(), 0), []);
+  useEffect(() => {
+    listEl.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
   const items = useMemo(() => {
     const q = f.trim().toLowerCase();
     return projects.filter((p) => !q || `${p.name} ${p.path}`.toLowerCase().includes(q));
@@ -239,6 +247,11 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
     onClose();
     if (i >= items.length) void openFolder();
     else app.activate(items[i].id);
+  };
+  const onNavKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, count - 1)));
+    else if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
+    else if (e.key === "Enter") (e.preventDefault(), pick(sel));
   };
   const home = (p: string) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
   return (
@@ -251,15 +264,11 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
             spellCheck={false}
             value={f}
             onChange={(e) => (setF(e.target.value), setSel(0))}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, count - 1)));
-              if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => Math.max(s - 1, 0)));
-              if (e.key === "Enter") (e.preventDefault(), pick(sel));
-            }}
+            onKeyDown={onNavKey}
           />
         </div>
       )}
-      <div className="pop-list" role="listbox" aria-label="Project folders">
+      <div className="pop-list" ref={listEl} tabIndex={projects.length > 4 ? undefined : -1} onKeyDown={projects.length > 4 ? undefined : onNavKey} role="listbox" aria-label="Project folders">
         {items.length > 0 && <div className="pop-h">Recent</div>}
         {f && !items.length && <div className="sb-empty">No folders match</div>}
         {items.map((p, i) => (

@@ -306,7 +306,7 @@ export async function runChild(host: Host, o: ChildOptions): Promise<ChildResult
     ...(def?.omitClaudeMd ? { agentsFilesOverride: () => ({ agentsFiles: [] }) } : {}),
     extensionFactories,
   } as any);
-  await resourceLoader.reload({ resolveProjectTrust: async () => host.state().trust.trusted } as any);
+  await resourceLoader.reload({ resolveProjectTrust: async () => host.projectTrusted } as any);
   // disallowedTools first, then the tools allowlist, as in Claude Code; memory turns on read, write and edit.
   const memTools = memoryDir ? ["read", "write", "edit"] : [];
   const allow = (n: string) => !def?.disallowedTools?.includes(n) && (!def?.tools || def.tools.includes(n) || memTools.includes(n));

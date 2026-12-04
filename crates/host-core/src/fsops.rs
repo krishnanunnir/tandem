@@ -3,7 +3,10 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -19,7 +22,8 @@ pub fn read(path: &Path, max_bytes: Option<u64>) -> R<Value> {
         return Err(CoreError::new("io", format!("is a directory: {}", path.display())));
     }
     let size = md.len();
-    let mut buf = Vec::new();
+    let cap = max_bytes.map_or(size, |m| size.min(m)).min(16 * 1024 * 1024) as usize;
+    let mut buf = Vec::with_capacity(cap);
     let truncated = match max_bytes {
         Some(max) => {
             (&mut f).take(max).read_to_end(&mut buf).map_err(|e| io_at(e, path))?;
@@ -44,7 +48,8 @@ pub fn write(path: &Path, data: &[u8]) -> R<Value> {
         return Err(CoreError::new("io", format!("is a directory: {}", path.display())));
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), crate::audit::now_ms() % 1_000_000));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{}.{seq}.tmp", std::process::id(), crate::audit::now_ms() % 1_000_000));
     let existing_perm = fs::metadata(path).ok().map(|m| m.permissions());
     let res = (|| -> io::Result<()> {
         let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
@@ -68,7 +73,6 @@ pub fn mkdir(path: &Path) -> R<Value> {
 }
 
 pub fn access(path: &Path, write: bool) -> R<Value> {
-    let md = fs::metadata(path).map_err(|e| io_at(e, path))?;
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -80,10 +84,12 @@ pub fn access(path: &Path, write: bool) -> R<Value> {
         }
     }
     #[cfg(not(unix))]
-    if write && md.permissions().readonly() {
-        return Err(CoreError::new("io", format!("permission denied: {}", path.display())));
+    {
+        let md = fs::metadata(path).map_err(|e| io_at(e, path))?;
+        if write && md.permissions().readonly() {
+            return Err(CoreError::new("io", format!("permission denied: {}", path.display())));
+        }
     }
-    let _ = md;
     Ok(json!({ "ok": true }))
 }
 

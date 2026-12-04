@@ -31,3 +31,11 @@ test("summary counts each kind of step and failures", () => {
   assert.equal(r.failed, 2);
   assert.equal(r.ms, 1500);
 });
+
+test("blocks preserves unchanged Step[] references across streaming updates", () => {
+  const s1 = { kind: "thinking", id: "t1", done: true };
+  const s2 = { kind: "tools", id: "g1", tools: [tool("read")] };
+  const first = blocks([{ kind: "user", id: "u1" }, s1, s2, { kind: "text", id: "x1", text: "Hi" }]);
+  const second = blocks([{ kind: "user", id: "u1" }, s1, s2, { kind: "text", id: "x1", text: "Hi there!" }], first);
+  assert.strictEqual(second[1], first[1], "unchanged activity run reuses the exact Step[] reference");
+});

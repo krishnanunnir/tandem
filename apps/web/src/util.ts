@@ -111,6 +111,49 @@ export function basename(p: string) {
   return parts[parts.length - 1] ?? p;
 }
 
+const MAX_TITLE_WORDS = 5;
+const DANGLING_END = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into",
+  "is", "it", "of", "on", "or", "that", "the", "these", "this", "those", "to",
+  "was", "were", "which", "with", "about", "after", "before",
+]);
+const WRAP_LEFT = /^[\s"'`“”‘’*#_>•\-–—]+/;
+const WRAP_RIGHT = /[\s"'`“”‘’*#_.,:;!?—–-]+$/;
+const FILLER_START = /^(?:(?:hey|hi|hello|please|pls|can\s+you|could\s+you|would\s+you|will\s+you|help\s+me(?:\s+to)?|i\s+want\s+to|i\s+need\s+to|i'?d\s+like\s+to|i\s+would\s+like\s+to|let'?s)\b[\s,:\-–—]*)+/i;
+
+/** Turn a raw first prompt into a crisp 4–5 word fallback title while unnamed (never a full sentence). */
+export function shortTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "(no messages)") return "";
+  const firstLine = trimmed
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean) ?? "";
+  if (!firstLine) return "";
+  const stripped = firstLine.replace(FILLER_START, "").trim();
+  const base = stripped.split(/\s+/).filter(Boolean).length >= 2 ? stripped : firstLine;
+  const line = base.replace(WRAP_LEFT, "").replace(WRAP_RIGHT, "");
+  if (!line) return "";
+  const all = line.split(/\s+/).filter(Boolean);
+  const clipped = all.length > MAX_TITLE_WORDS;
+  const words = all.slice(0, MAX_TITLE_WORDS);
+  while (words.length > 2) {
+    const tail = words[words.length - 1].replace(/[.,:;!?—–-]+$/, "");
+    if ((clipped || words.length > 3) && DANGLING_END.has(tail.toLowerCase())) words.pop();
+    else break;
+  }
+  let out = words.join(" ").replace(WRAP_RIGHT, "").trim();
+  if (out.length > 60) {
+    const cut = out.slice(0, 60);
+    const sp = cut.lastIndexOf(" ");
+    out = (sp > 20 ? cut.slice(0, sp) : cut).replace(WRAP_RIGHT, "").trim();
+  }
+  if (out && /^[a-z][a-z0-9]*(\s|$)/.test(out)) out = out[0].toUpperCase() + out.slice(1);
+  return out;
+}
+
 /** Skills as composer commands. `/name args` goes to the agent, which runs the skill; a built-in command wins a name clash. */
 export function skillCommands(skills: { name: string; description: string }[] | undefined, taken: string[], send: (text: string) => void) {
   return (skills ?? [])

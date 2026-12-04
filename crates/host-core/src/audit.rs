@@ -29,7 +29,7 @@ pub fn utc_date(ms: u64) -> String {
 
 pub struct Audit {
     dir: PathBuf,
-    file: Mutex<Option<(String, File)>>,
+    file: Mutex<Option<(u64, File)>>,
 }
 
 /// Cap long strings (commands) so a log line stays small.
@@ -51,10 +51,12 @@ impl Audit {
 
     pub fn log(&self, method: &str, summary: Value) {
         let ts = now_ms();
-        let line = json!({ "ts": ts, "method": method, "summary": summary }).to_string() + "\n";
-        let date = utc_date(ts);
+        let mut line = json!({ "ts": ts, "method": method, "summary": summary }).to_string();
+        line.push('\n');
+        let day = ts / 86_400_000;
         let mut guard = self.file.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref().map(|(d, _)| d != &date).unwrap_or(true) {
+        if guard.as_ref().map(|(d, _)| *d != day).unwrap_or(true) {
+            let date = utc_date(ts);
             let _ = fs::create_dir_all(&self.dir);
             let path = self.dir.join(format!("{date}.jsonl"));
             let mut opts = OpenOptions::new();
@@ -65,7 +67,7 @@ impl Audit {
                 opts.mode(0o600);
             }
             match opts.open(&path) {
-                Ok(f) => *guard = Some((date, f)),
+                Ok(f) => *guard = Some((day, f)),
                 Err(e) => {
                     eprintln!("host-core: audit log {}: {e}", path.display());
                     *guard = None;

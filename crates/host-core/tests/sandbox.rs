@@ -69,6 +69,28 @@ fn fs_write_is_atomic_and_keeps_mode() {
 }
 
 #[test]
+fn fs_concurrent_writes_never_collide() {
+    let t = tmp();
+    let c = core(&t);
+    let handles: Vec<_> = (0..16)
+        .map(|i| {
+            let c = c.clone();
+            std::thread::spawn(move || {
+                for j in 0..8 {
+                    let body = b64(&format!("worker-{i}-iter-{j}"));
+                    c.call("fs.write", &json!({"path": "shared.txt", "data": body})).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    let final_body = fs::read_to_string(t.root.join("shared.txt")).unwrap();
+    assert!(final_body.starts_with("worker-"));
+}
+
+#[test]
 fn fs_enforces_root() {
     let t = tmp();
     fs::write(t.dir.join("secret.txt"), "s").unwrap();

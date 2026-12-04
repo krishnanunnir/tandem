@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Icon } from "../icons";
+import { useProject } from "../store";
 import type { ProjectView } from "../store";
 import { Empty, CopyButton } from "../components/common";
 import { bashExit, bashOutput } from "../components/Tools";
@@ -17,9 +18,10 @@ interface Run {
 
 /** Every bash run in the current transcript, newest last. */
 export default function Terminal({ view }: { view: ProjectView }) {
+  const full = useProject(view.id);
   const runs = useMemo(() => {
     const out: Run[] = [];
-    for (const it of view.items) {
+    for (const it of full.items) {
       if (it.kind === "tools") {
         for (const t of it.tools) {
           if (t.name !== "bash") continue;
@@ -31,7 +33,7 @@ export default function Terminal({ view }: { view: ProjectView }) {
       }
     }
     return out;
-  }, [view.items]);
+  }, [full.items]);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   if (!runs.length) return <Empty icon="terminal" title="No commands yet">Shell commands the agent runs in this session show up here with their full output.</Empty>;

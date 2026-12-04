@@ -190,7 +190,13 @@ export function registerWorkspace() {
   registerMethod("files.list", async (p, app) => {
     const h = await host(p, app);
     const dir = p.dir ? inside(h, p.dir) : h.guard.root;
-    const entries = fs.readdirSync(dir, { withFileTypes: true })
+    let rawEntries: fs.Dirent[];
+    try {
+      rawEntries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (e: any) {
+      throw new ApiError(e?.code === "ENOENT" ? "not_found" : "bad_request", e?.code === "ENOENT" ? "folder not found" : String(e?.message ?? e));
+    }
+    const entries = rawEntries
       .filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
       .map((e) => {
         const full = path.join(dir, e.name);
@@ -206,13 +212,21 @@ export function registerWorkspace() {
     const h = await host(p, app);
     if (p.image) return readImage(h, p.path);
     const file = inside(h, p.path);
-    const st = fs.statSync(file);
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(file);
+    } catch (e: any) {
+      throw new ApiError(e?.code === "ENOENT" ? "not_found" : "bad_request", e?.code === "ENOENT" ? "file not found" : String(e?.message ?? e));
+    }
     if (!st.isFile()) throw new ApiError("bad_request", "not a file");
     const max = 512 * 1024;
     const fd = fs.openSync(file, "r");
     const buf = Buffer.alloc(Math.min(st.size, max));
-    fs.readSync(fd, buf, 0, buf.length, 0);
-    fs.closeSync(fd);
+    try {
+      fs.readSync(fd, buf, 0, buf.length, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
     const binary = buf.subarray(0, 8000).includes(0);
     return { text: binary ? "" : buf.toString("utf8"), truncated: st.size > max, binary, size: st.size };
   });

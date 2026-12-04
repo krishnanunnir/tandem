@@ -166,10 +166,11 @@ export class HostCore {
       proc.stdout!.setEncoding("utf8");
       proc.stdout!.on("data", (chunk: string) => {
         buf += chunk;
+        let pos = 0;
         let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl);
-          buf = buf.slice(nl + 1);
+        while ((nl = buf.indexOf("\n", pos)) >= 0) {
+          const line = buf.slice(pos, nl);
+          pos = nl + 1;
           if (!line) continue;
           let msg: any;
           try {
@@ -191,6 +192,7 @@ export class HostCore {
           }
           this.onMessage(msg);
         }
+        if (pos > 0) buf = buf.slice(pos);
       });
       proc.stdin!.on("error", () => { /* surfaced through the exit handler */ });
       proc.on("error", (err) => {

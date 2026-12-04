@@ -45,7 +45,7 @@ async function list(app: App, h?: Host) {
   const active = new Set(h ? h.session.getActiveToolNames() : []);
   const out: any[] = [];
   const seen = new Set<string>();
-  const trusted = h ? h.state().trust.trusted : false;
+  const trusted = h ? h.projectTrusted : false;
   for (const [scope, file] of [["project", trusted ? f.project : undefined], ["user", f.user]] as const) {
     const servers = read(file).mcpServers ?? {};
     for (const [name, cfg] of Object.entries<any>(servers)) {
@@ -76,7 +76,7 @@ async function list(app: App, h?: Host) {
 async function reloadAll(app: App) {
   for (const h of await app.openHosts()) {
     try {
-      if (!h.state().busy) await h.session.reload?.();
+      if (!h.isBusy) await h.session.reload?.();
       h.pushState();
     } catch {
       /* best effort */
@@ -96,7 +96,12 @@ export function registerMcp() {
     if (!file) throw new ApiError("bad_request", "open a project first");
     const entry: Record<string, unknown> = {};
     if (typeof p.url === "string" && p.url.trim()) {
-      const u = new URL(p.url.trim());
+      let u: URL;
+      try {
+        u = new URL(p.url.trim());
+      } catch {
+        throw new ApiError("bad_request", "invalid url");
+      }
       if (u.protocol !== "http:" && u.protocol !== "https:") throw new ApiError("bad_request", "url must be http(s)");
       entry.url = u.toString();
       if (p.headers && typeof p.headers === "object") entry.headers = p.headers;

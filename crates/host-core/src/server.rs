@@ -46,7 +46,14 @@ fn is_slow(method: &str) -> bool {
 
 impl Core {
     pub fn new(out: Arc<Out>) -> Arc<Core> {
-        Arc::new(Core { project: RwLock::new(None), execs: Registry::default(), out })
+        let core = Arc::new(Core { project: RwLock::new(None), execs: Registry::default(), out: out.clone() });
+        let weak = Arc::downgrade(&core);
+        out.set_on_close(move || {
+            if let Some(c) = weak.upgrade() {
+                c.execs.kill_all();
+            }
+        });
+        core
     }
 
     fn project(&self) -> R<Arc<Project>> {
@@ -70,9 +77,18 @@ impl Core {
                 return true;
             }
         };
-        let id = msg.get("id").cloned().unwrap_or(Value::Null);
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("").to_string();
-        let params = msg.get("params").cloned().unwrap_or(Value::Null);
+        let (id, method, params) = match msg {
+            Value::Object(mut map) => {
+                let id = map.remove("id").unwrap_or(Value::Null);
+                let method = match map.remove("method") {
+                    Some(Value::String(s)) => s,
+                    _ => String::new(),
+                };
+                let params = map.remove("params").unwrap_or(Value::Null);
+                (id, method, params)
+            }
+            _ => (Value::Null, String::new(), Value::Null),
+        };
         if method == "shutdown" {
             self.execs.kill_all();
             self.respond(id, Ok(json!({ "ok": true })));
@@ -108,11 +124,11 @@ impl Core {
                 let tool = s(p, "tool")?;
                 let mode_s = opt_s(p, "mode").unwrap_or("ask");
                 let mode = Mode::parse(mode_s).ok_or_else(|| CoreError::invalid(format!("unknown mode: {mode_s}")))?;
-                let input = p.get("input").cloned().unwrap_or(Value::Null);
-                let v = pr.evaluate(tool, &input, mode);
+                let input = p.get("input").unwrap_or(&Value::Null);
+                let v = pr.evaluate(tool, input, mode);
                 if pr.audit.is_some() {
                     let mut sum = json!({ "tool": tool, "mode": mode_s, "action": v.action.as_str(), "reason": v.reason });
-                    let paths = policy::tool_paths(&input);
+                    let paths = policy::tool_paths(input);
                     if !paths.is_empty() {
                         sum["paths"] = json!(paths);
                     }
@@ -144,14 +160,16 @@ impl Core {
                     "project" => true,
                     other => return Err(CoreError::invalid(format!("unknown scope: {other}"))),
                 };
+                let r = pr.add_rule(key, project)?;
                 pr.audit("rules.add", json!({ "key": key, "scope": if project { "project" } else { "session" } }));
-                pr.add_rule(key, project)
+                Ok(r)
             }
             "rules.remove" => {
                 let pr = self.project()?;
                 let key = s(p, "key")?;
+                let r = pr.remove_rule(key)?;
                 pr.audit("rules.remove", json!({ "key": key }));
-                pr.remove_rule(key)
+                Ok(r)
             }
             "rules.list" => Ok(self.project()?.rules_json()),
             "rules.clearSession" => Ok(self.project()?.clear_session_rules()),
@@ -164,8 +182,9 @@ impl Core {
                 let pr = self.project()?;
                 let path = self.path(&pr, p)?;
                 let data = B64.decode(s(p, "data")?).map_err(|e| CoreError::invalid(format!("data is not base64: {e}")))?;
+                let r = fsops::write(&path, &data)?;
                 pr.audit("fs.write", json!({ "path": display(&path), "bytes": data.len(), "allowOutside": opt_bool(p, "allowOutside").unwrap_or(false) }));
-                fsops::write(&path, &data)
+                Ok(r)
             }
             "fs.mkdir" => {
                 let pr = self.project()?;

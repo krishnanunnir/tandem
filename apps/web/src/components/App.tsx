@@ -1,9 +1,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { newSession, onUi, stop, ui } from "../actions";
-import UpdateBanner from "./UpdateBanner";
 import { OrchestrateModal } from "./Orchestrate";
-import { app, useApp, useProject } from "../store";
-import { connect, onConn } from "../transport";
+import { app, useApp, useProjectMeta } from "../store";
+import { connect, onConn, onDesktopMenu } from "../transport";
 import type { ConnState } from "../transport";
 import { cx, storage } from "../util";
 import { Banners, Topbar } from "./Topbar";
@@ -17,6 +16,7 @@ import { composer } from "./composerApi";
 const Settings = lazy(() => import("../settings/Settings"));
 const Palette = lazy(() => import("./Palette"));
 const WorkPanel = lazy(() => import("../panels/WorkPanel"));
+const UpdateBanner = lazy(() => import("./UpdateBanner"));
 
 const mobileQuery = typeof matchMedia !== "undefined" ? matchMedia("(max-width: 860px)") : null;
 const isMobile = () => !!mobileQuery?.matches;
@@ -30,7 +30,7 @@ type ModalState =
 
 export function App() {
   const { activeId, ready } = useApp();
-  const view = useProject(activeId);
+  const view = useProjectMeta(activeId);
   const [collapsed, setCollapsed] = useState(() => isMobile() || storage.get("collapsed", false));
   const [panel, setPanel] = useState<{ open: boolean; tab: string }>(() => ({ open: !isMobile() && storage.get("panelOpen", false), tab: storage.get("panelTab", "changes") }));
   const [modal, setModal] = useState<ModalState>(null);
@@ -58,6 +58,20 @@ export function App() {
     setPanel(next);
     if (open && isMobile()) setCollapsed(true);
   }, []);
+
+  // Wire Electron native menu actions & accelerators into the app.
+  useEffect(
+    () =>
+      onDesktopMenu((action) => {
+        if (action === "settings") setModal({ t: "settings" });
+        else if (action === "session.new") void newSession();
+        else if (action === "folder.open") void openFolder();
+        else if (action === "palette") setModal((m) => (m?.t === "palette" ? null : { t: "palette" }));
+        else if (action === "sidebar.toggle") toggleSidebar();
+        else if (action === "workPanel.toggle") setPanelState(!panelRef.current.open);
+      }),
+    [toggleSidebar, setPanelState],
+  );
 
   // Close the sidebar after picking a session/project on phones.
   useEffect(() => {
@@ -92,7 +106,8 @@ export function App() {
           return stop();
         }
       }
-      if (mod && e.shiftKey && k === "o") return e.preventDefault(), newSession();
+      if ((mod && e.shiftKey && k === "o") || (mod && !e.shiftKey && k === "n")) return e.preventDefault(), newSession();
+      if (mod && !e.shiftKey && k === "o") return e.preventDefault(), void openFolder();
       if (mod && k === "b") return e.preventDefault(), toggleSidebar();
       if (mod && k === "j") return e.preventDefault(), setPanelState(!panelRef.current.open);
       if (mod && k === "m") return e.preventDefault(), ui({ t: "model" });
@@ -109,7 +124,7 @@ export function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const empty = view.loaded && view.items.length === 0 && !view.busy;
+  const empty = view.loaded && !view.hasItems && !view.busy;
   const close = () => setModal(null);
 
   return (
@@ -123,17 +138,35 @@ export function App() {
           <Banners view={view} />
           {!ready || !view.loaded ? (
             <div className="scroll-wrap">
-              <div className="boot">{ready && !activeId ? <NoProject /> : <div className="boot-spark" aria-label="Loading" />}</div>
+              <div className="boot">
+                {ready && !activeId ? (
+                  <NoProject />
+                ) : view.loadError ? (
+                  <div className="hero">
+                    <h1>Couldn’t load project</h1>
+                    <p>{view.loadError}</p>
+                    <p style={{ marginTop: 14 }}>
+                      <button className="btn primary" onClick={() => activeId && app.activate(activeId, true)}>
+                        Retry
+                      </button>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="boot-spark" aria-label="Loading" />
+                )}
+              </div>
             </div>
           ) : (
-            <Transcript view={view} />
+            <Transcript projectId={view.id} />
           )}
-          <div className="dock">
-            <div className="dock-inner">
-              <Composer view={view} />
-              {empty && <Suggestions />}
+          {activeId && (
+            <div className="dock">
+              <div className="dock-inner">
+                <Composer view={view} />
+                {empty && !!view.state?.model && <Suggestions />}
+              </div>
             </div>
-          </div>
+          )}
         </main>
         {panel.open && (
           <Suspense fallback={<aside className="wp loading" />}>

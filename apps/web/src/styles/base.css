@@ -165,13 +165,13 @@ svg { flex: none; }
 .sb-item.primary { color: var(--fg); font-weight: 500; }
 .sb-item.primary .plus {
   width: 22px; height: 22px; border-radius: 50%;
-  background: var(--accent); color: #fff;
+  background: var(--accent); color: var(--accent-fg);
   display: grid; place-items: center; margin-left: -2px;
   box-shadow: 0 1px 2px rgba(0,0,0,.15);
   transition: transform .2s var(--ease);
 }
 .sb-item.primary:hover .plus { transform: rotate(90deg) scale(1.05); }
-.sb-item.primary .plus svg { width: 14px; height: 14px; color: #fff; }
+.sb-item.primary .plus svg { width: 14px; height: 14px; color: var(--accent-fg); }
 
 .sb-search {
   margin: 4px 10px 6px; position: relative;
@@ -475,7 +475,7 @@ svg { flex: none; }
   display: grid; place-items: center; font: 600 11.5px var(--mono);
   border: 0.5px solid var(--border-strong); color: var(--fg-muted);
 }
-.perm-opt.yes .n { background: var(--accent); border-color: var(--accent); color: #fff; }
+.perm-opt.yes .n { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .perm-opt .hint { margin-left: auto; font-size: 12px; color: var(--fg-faint); }
 
 /* ===================================================================
@@ -701,7 +701,7 @@ svg { flex: none; }
 .plan-bar .t svg { width: 16px; height: 16px; }
 .plan-bar .d { font-size: 13px; color: var(--fg-muted); margin: 2px 0 10px; }
 .plan-bar .row { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 .btn.primary:hover { background: var(--accent-hover); }
 
 /* Composer additions */

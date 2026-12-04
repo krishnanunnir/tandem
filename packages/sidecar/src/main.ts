@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { installDemo } from "./demo.ts";
 import { App } from "./app.ts";
 import { serveStdio } from "./rpc.ts";
-import { createServer } from "./server.ts";
+import { createServer, defaultWebDir } from "./server.ts";
 
 /** Set by the desktop bundler (apps/desktop/scripts/build.mjs); unset when Node runs the sources. */
 declare const __HARNESS_SIDECAR_VERSION__: string | undefined;
@@ -35,22 +35,33 @@ Options:
 Credentials and sessions are shared with the pi CLI (~/.pi/agent).`;
 
 function parse(argv: string[]) {
-  const o = { dir: "", port: 8765, demo: false, offline: false, trust: false, app: false, open: true, stdio: false };
+  const o = { dir: "", port: 8765, explicitPort: false, demo: false, offline: false, trust: false, app: false, open: true, stdio: false };
+  let positionalOnly = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "-h" || a === "--help") (console.log(HELP), process.exit(0));
-    else if (a === "-v" || a === "--version") (console.log(pkg.version), process.exit(0));
-    else if (a === "--port") o.port = Number(argv[++i]);
-    else if (a === "--demo") o.demo = true;
-    else if (a === "--offline") o.offline = true;
-    else if (a === "--trust") o.trust = true;
-    else if (a === "--app") o.app = true;
-    else if (a === "--no-open") o.open = false;
-    else if (a === "--stdio") o.stdio = true;
-    else if (a.startsWith("-")) (console.error(`unknown option ${a}\n\n${HELP}`), process.exit(2));
+    if (!positionalOnly && a === "--") {
+      positionalOnly = true;
+      continue;
+    }
+    if (!positionalOnly && (a === "-h" || a === "--help")) (console.log(HELP), process.exit(0));
+    else if (!positionalOnly && (a === "-v" || a === "--version")) (console.log(pkg.version), process.exit(0));
+    else if (!positionalOnly && a === "--port") {
+      if (i + 1 >= argv.length) (console.error("missing value for --port"), process.exit(2));
+      o.port = Number(argv[++i]);
+      o.explicitPort = true;
+    } else if (!positionalOnly && a.startsWith("--port=")) {
+      o.port = Number(a.slice(7));
+      o.explicitPort = true;
+    } else if (!positionalOnly && a === "--demo") o.demo = true;
+    else if (!positionalOnly && a === "--offline") o.offline = true;
+    else if (!positionalOnly && a === "--trust") o.trust = true;
+    else if (!positionalOnly && a === "--app") o.app = true;
+    else if (!positionalOnly && a === "--no-open") o.open = false;
+    else if (!positionalOnly && a === "--stdio") o.stdio = true;
+    else if (!positionalOnly && a.startsWith("-")) (console.error(`unknown option ${a}\n\n${HELP}`), process.exit(2));
     else o.dir = a;
   }
-  if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) (console.error("invalid --port"), process.exit(2));
+  if (!Number.isInteger(o.port) || o.port < 0 || o.port > 65535) (console.error("invalid --port (expected 0-65535)"), process.exit(2));
   return o;
 }
 
@@ -97,7 +108,12 @@ async function main() {
   });
   if (dir) await app.openProject(dir);
 
+  let closing = false;
   const shutdown = async (closer?: () => Promise<void>) => {
+    if (closing) return;
+    closing = true;
+    const force = setTimeout(() => process.exit(0), 3000);
+    force.unref?.();
     await closer?.().catch(() => {});
     await app.dispose().catch(() => {});
     process.exit(0);
@@ -116,11 +132,13 @@ async function main() {
   let port = o.port;
   let srv;
   for (let attempt = 0; ; attempt++) {
-    srv = createServer(app, { port, version: pkg.version });
+    const candidate = createServer(app, { port, version: pkg.version, token: process.env.HARNESS_DEV_TOKEN || undefined });
     try {
-      port = await srv.listen();
+      port = await candidate.listen();
+      srv = candidate;
       break;
     } catch (err: any) {
+      await candidate.close().catch(() => {});
       if (err?.code !== "EADDRINUSE" || attempt > 20 || o.port === 0) throw err;
       port++;
     }
@@ -129,8 +147,11 @@ async function main() {
   const host = await app.host();
   const st = host.state();
   console.log(`\n  Tandem ${pkg.version}  ·  ${st.project}${st.branch ? `  ·  ${st.branch}` : ""}`);
+  if (o.explicitPort && port !== o.port) console.log(`  port ${o.port} was busy, using ${port}`);
   console.log(`  ${url}`);
-  console.log(`  model: ${st.model ? `${st.model.provider}/${st.model.id}` : "none configured — add an API key in Settings"}\n`);
+  console.log(`  model: ${st.model ? `${st.model.provider}/${st.model.id}` : "none configured — add an API key in Settings (or try --demo)"}`);
+  if (!defaultWebDir()) console.log(`  ui: not built yet — run "npm run build:web" (or "npm run dev" for hot reload)`);
+  console.log("");
   if (o.open && !process.env.HARNESS_NO_OPEN) openUrl(url, o.app);
   process.on("SIGINT", () => shutdown(srv!.close));
   process.on("SIGTERM", () => shutdown(srv!.close));

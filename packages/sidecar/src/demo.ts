@@ -5,6 +5,7 @@
 
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { fallbackTitle } from "./host.ts";
 
 function lastUserIndex(messages: any[]) {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i]?.role === "user") return i;
@@ -26,7 +27,23 @@ export function installDemo(rt: ModelRuntime, opts: { tokensPerSecond?: number }
   const respond = (context: any) => {
     const messages = context.messages ?? [];
     const u = lastUserIndex(messages);
-    const ask = userText(messages[u]).toLowerCase();
+    const rawAsk = userText(messages[u]);
+    const ask = rawAsk.toLowerCase();
+    // Auto-naming request from Host.autoName(): return a crisp 4-5 word title instead of the scripted demo turn.
+    const isNaming =
+      (typeof context.systemPrompt === "string" && context.systemPrompt.includes("You name coding sessions")) ||
+      rawAsk.startsWith("What the user asked in this session:");
+    if (isNaming) {
+      const digest = rawAsk.replace(/^What the user asked in this session:\s*/i, "").trim();
+      const lower = digest.toLowerCase();
+      const titled =
+        /\bdiagram\b/.test(lower) ? "Create project flow diagram"
+        : /\breviewer\b/.test(lower) ? "Run reviewer agent notes"
+        : /\b(agents?|delegate)\b/.test(lower) ? "Delegate tasks to agents"
+        : /\bsession\b/.test(lower) ? "Tidy project docs session"
+        : fallbackTitle(digest) || "Explore project workspace";
+      return fauxAssistantMessage(titled);
+    }
     const step = messages.slice(u + 1).filter((m: any) => m.role === "toolResult").length;
     const denied = messages.slice(u + 1).some((m: any) => m.role === "toolResult" && m.isError && /declined|denied|plan mode/i.test(JSON.stringify(m.content)));
 

@@ -5,7 +5,7 @@ import { app } from "../store";
 import type { ModelsList, SessionInfo, State } from "../types";
 import { call } from "../transport";
 import { toggleTheme } from "../theme";
-import { cx, fuzzyScore } from "../util";
+import { cx, fuzzyScore, MOD } from "../util";
 import { Modal } from "./common";
 import { COMMANDS } from "./Composer";
 import { openFolder } from "./Sidebar";
@@ -26,7 +26,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [models, setModels] = useState<ModelsList | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const pid = app.v.activeId;
+  const pid = app.projectOf(app.v.activeId);
 
   useEffect(() => {
     // The newest sessions only: listing all of them would parse every session file in the project.
@@ -36,10 +36,10 @@ export default function Palette({ onClose }: { onClose: () => void }) {
 
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [
-      { id: "a:new", group: "Actions", icon: "plus", title: "New session", sub: "⌘⇧O", run: () => newSession() },
-      { id: "a:open", group: "Actions", icon: "folderPlus", title: "Open folder…", run: () => openFolder() },
+      { id: "a:new", group: "Actions", icon: "plus", title: "New session", sub: `${MOD}⇧O`, run: () => newSession() },
+      { id: "a:open", group: "Actions", icon: "folderPlus", title: "Open folder…", sub: `${MOD}O`, run: () => openFolder() },
       { id: "a:theme", group: "Actions", icon: "moon", title: "Toggle light / dark theme", run: () => toggleTheme() },
-      { id: "a:sidebar", group: "Actions", icon: "panel", title: "Toggle sidebar", sub: "⌘B", run: () => ui({ t: "sidebar" }) },
+      { id: "a:sidebar", group: "Actions", icon: "panel", title: "Toggle sidebar", sub: `${MOD}B`, run: () => ui({ t: "sidebar" }) },
       ...["changes", "files", "terminal", "plan", "agents"].map((t) => ({
         id: "w:" + t,
         group: "Work panel",
@@ -50,7 +50,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
       ...COMMANDS.map((c) => ({ id: "c:" + c.cmd, group: "Commands", icon: "command", title: c.cmd, sub: c.desc, run: () => c.run("") })),
     ];
     for (const p of app.v.projects) out.push({ id: "p:" + p.id, group: "Projects", icon: "folder", title: p.name, sub: p.path, run: () => app.activate(p.id) });
-    for (const s of sessions.filter((s) => s.messages > 0)) out.push({ id: "s:" + s.path, group: "Sessions", icon: "book", title: s.title, sub: s.archived ? "archived" : undefined, run: () => openSession(s.path) });
+    for (const s of sessions.filter((s) => s.messages > 0 && s.kind !== "agent")) out.push({ id: "s:" + s.path, group: "Sessions", icon: "book", title: s.title, sub: s.archived ? "archived" : undefined, run: () => openSession(s.path) });
     for (const m of (models?.models ?? []).filter((m) => m.available))
       out.push({
         id: "m:" + m.provider + "/" + m.id,

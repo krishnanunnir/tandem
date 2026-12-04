@@ -46,6 +46,7 @@ export class Store {
   readonly file: string;
   data: StoreData;
   private timer: NodeJS.Timeout | null = null;
+  private dirty = false;
 
   constructor(file: string) {
     this.file = file;
@@ -83,6 +84,7 @@ export class Store {
   }
 
   save() {
+    this.dirty = true;
     if (this.timer) return;
     this.timer = setTimeout(() => this.flush(), 50);
   }
@@ -90,6 +92,8 @@ export class Store {
   flush() {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (!this.dirty) return;
+    this.dirty = false;
     writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
   }
 

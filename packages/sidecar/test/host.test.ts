@@ -278,18 +278,106 @@ test("user shell commands (!cmd / !!cmd) stream, persist and respect excludeFrom
   assert.doesNotMatch(ctx, /exit 4/);
 });
 
-test("names an unnamed session itself after its first reply, in at most 4 words", async () => {
-  const { cleanTitle } = await import("../src/host.ts");
+test("names an unnamed session itself after its first reply, in 4-5 crisp words", async () => {
+  const { cleanTitle, fallbackTitle } = await import("../src/host.ts");
+  // cleanTitle: strips <think>, prefixes, quotes, trailing punctuation, and clips cleanly to <= 5 words without dangling connectors.
   assert.equal(cleanTitle('Title: "Fix the login bug."\nmore'), "Fix the login bug");
+  assert.equal(cleanTitle('**Session title:** "Refactor auth token refresh flow now."'), "Refactor auth token refresh flow");
+  assert.equal(cleanTitle("<think>Let me think about a good title</think>\nFix sidebar session naming."), "Fix sidebar session naming");
+  assert.equal(cleanTitle("<think>ran out of tokens while thinking"), "");
   assert.equal(cleanTitle("Fix the login redirect after OAuth sign in"), "Fix the login redirect");
+  assert.equal(cleanTitle("1. Add dark mode contrast fixes!"), "Add dark mode contrast fixes");
+  // fallbackTitle: turns full user sentences into <= 5 crisp words, strips filler openers and "(no messages)".
+  assert.equal(fallbackTitle("(no messages)"), "");
+  assert.equal(fallbackTitle("Please help me fix the login redirect bug after OAuth sign in"), "Fix the login redirect bug");
+  assert.equal(fallbackTitle("Go through the repo and make it super easy to use and clean and fast"), "Go through the repo");
+  assert.equal(fallbackTitle("/deploy staging"), "/deploy staging");
+
   await host.newSession();
-  faux.setResponses([fauxAssistantMessage("Done."), fauxAssistantMessage("Fix login redirect.")]);
+  const { events, off } = collect();
+  faux.setResponses([
+    fauxAssistantMessage("Done."),
+    fauxAssistantMessage("<think>Thinking...</think>\nFix OAuth login redirect."),
+  ]);
   const named = new Promise<void>((resolve) => {
-    const off = host.subscribe(() => host.state().name && (off(), resolve()));
+    const u = host.subscribe(() => host.state().name && (u(), resolve()));
   });
   await run("please fix the login redirect");
   await named;
-  assert.equal(host.state().name, "Fix login redirect");
+  off();
+  assert.equal(host.state().name, "Fix OAuth login redirect");
+  assert.ok(events.some((e) => e.t === "sessions_changed"), "auto-naming must notify the sidebar via sessions_changed");
+});
+
+test("auto-naming retries on a later turn if the first attempt failed or returned empty", async () => {
+  await host.newSession();
+  // Turn 1 succeeds, autoName #1 returns only a <think> block (empty title) -> does not lock out forever.
+  faux.setResponses([
+    fauxAssistantMessage("First reply."),
+    fauxAssistantMessage("<think>still thinking"),
+    fauxAssistantMessage("Second reply."),
+    fauxAssistantMessage("Optimize Rust sandbox writes"),
+  ]);
+  await run("optimize rust sandbox writes");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(host.state().name, undefined);
+
+  const named = new Promise<void>((resolve) => {
+    const u = host.subscribe(() => host.state().name && (u(), resolve()));
+  });
+  await run("also benchmark it");
+  await named;
+  assert.equal(host.state().name, "Optimize Rust sandbox writes");
+});
+
+test("demo model names sessions in 4-5 words instead of replying with the demo script", async () => {
+  const { installDemo } = await import("../src/demo.ts");
+  const demoHost = await Host.create({
+    cwd: proj,
+    agentDir: host.agentDir,
+    offline: true,
+    ephemeral: true,
+    useCore: false,
+    setupModels: (rt) => installDemo(rt, { tokensPerSecond: 100_000 }),
+  });
+  try {
+    const named = new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("demo session was not auto-named")), 5000);
+      const u = demoHost.subscribe(() => {
+        if (demoHost.state().name) {
+          clearTimeout(t);
+          u();
+          resolve();
+        }
+      });
+    });
+    const idle = new Promise<void>((resolve) => {
+      const u = demoHost.subscribe((e) => e.t === "idle" && (u(), resolve()));
+    });
+    await demoHost.prompt("hello there, please explain this repository and make it super fast");
+    await idle;
+    await named;
+    const title = demoHost.state().name!;
+    assert.ok(title.split(/\s+/).length <= 5, `expected <= 5 words, got "${title}"`);
+    assert.doesNotMatch(title, /I'll start by getting/i);
+  } finally {
+    await demoHost.dispose();
+  }
+});
+
+test("pushWireEvent coalesces consecutive streaming deltas for the same block", async () => {
+  const { pushWireEvent } = await import("../src/rpc.ts");
+  const q: any[] = [];
+  pushWireEvent(q, { t: "delta", p: "a", id: "m1", i: 0, k: "text", d: "Hel" });
+  pushWireEvent(q, { t: "delta", p: "a", id: "m1", i: 0, k: "text", d: "lo " });
+  pushWireEvent(q, { t: "delta", p: "a", id: "m1", i: 0, k: "text", d: "world" });
+  pushWireEvent(q, { t: "delta", p: "a", id: "m1", i: 1, k: "text", d: "!" });
+  pushWireEvent(q, { t: "idle", p: "a" });
+  assert.deepEqual(q, [
+    { t: "delta", p: "a", id: "m1", i: 0, k: "text", d: "Hello world" },
+    { t: "delta", p: "a", id: "m1", i: 1, k: "text", d: "!" },
+    { t: "idle", p: "a" },
+  ]);
 });
 
 test("@-mention search reuses the file list until a tool call ends (#22)", async () => {

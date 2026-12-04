@@ -25,6 +25,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ApiError, registerMethod, samePath } from "../api.ts";
 import type { App } from "../app.ts";
+import { fallbackTitle } from "../host.ts";
 import type { Host } from "../host.ts";
 import { agentInfo, dropWorktreeIfClean, makeWorktree, resolveModel, runningAgents, sendToAgent, stopAgent } from "./subagents.ts";
 import type { Worktree } from "./subagents.ts";
@@ -62,22 +63,23 @@ function status(c: Child) {
   const h = c.host;
   if (!h) return "starting";
   if (h.guard.pendingRequests().length) return "waiting for approval";
-  return h.state().busy ? "busy" : "idle";
+  return h.isBusy ? "busy" : "idle";
 }
 
 function info(c: Child, replyChars = 0) {
-  const st = c.host?.state();
+  const h = c.host;
+  const m: any = h?.session?.model;
   const out: Record<string, unknown> = {
     id: c.id,
     parentId: c.parentId,
-    title: c.title,
+    title: h?.sessionName || c.title,
     status: status(c),
-    sessionFile: st?.sessionFile,
+    sessionFile: h?.sessionFilePath,
     ...(c.side ? { side: true } : {}),
-    model: st?.model ? `${st.model.provider}/${st.model.id}` : undefined,
+    model: m ? `${m.provider}/${m.id}` : undefined,
     ...(c.worktree ? { worktreePath: c.worktree.path, worktreeBranch: c.worktree.branch } : {}),
   };
-  if (replyChars && c.host) out.lastReply = (c.host.session.getLastAssistantText() ?? "").slice(-replyChars);
+  if (replyChars && h) out.lastReply = (h.session.getLastAssistantText() ?? "").slice(-replyChars);
   return out;
 }
 
@@ -146,7 +148,7 @@ export function settled(parent: Host) {
   if (!b?.notes.length) return;
   // The last one still working calls settled again when it ends.
   if (runningAgents(parent.id) || [...children.values()].some((c) => c.parentId === parent.id && status(c) === "busy")) return;
-  if (parent.state().busy) {
+  if (parent.isBusy) {
     b.waiting ??= parent.subscribe((ev) => {
       if (ev.t !== "idle") return;
       b.waiting?.();
@@ -174,6 +176,15 @@ function childNote(c: Child, error: string | null) {
 function attach(app: App, parent: Host, c: Child, h: Host) {
   c.host = h;
   c.unsub = h.subscribe((ev) => {
+    if (ev.t === "sessions_changed") {
+      const next = h.sessionName;
+      if (next && next !== c.title) {
+        c.title = next;
+        emitChildren(app);
+      }
+      parent.emit({ t: "sessions_changed" });
+      return;
+    }
     if (["busy", "idle", "approval", "approval_done"].includes(ev.t)) emitChildren(app);
     if (ev.t !== "idle" || !children.has(c.id)) return;
     const error = (ev.error as string | null) ?? null;
@@ -181,6 +192,14 @@ function attach(app: App, parent: Host, c: Child, h: Host) {
     c.driven = false;
     settled(parent);
   });
+}
+
+/** Find a live child/side host that currently has `sessionFile` open under `parentId`. */
+export function liveChildHost(parentId: string, sessionFile: string): Host | undefined {
+  for (const c of children.values()) {
+    if (c.parentId === parentId && c.host && samePath(c.host.sessionFilePath, sessionFile)) return c.host;
+  }
+  return undefined;
 }
 
 /** A live child of `parent`, or one it started before a restart, reopened from its session file. */
@@ -192,7 +211,7 @@ async function revive(app: App, parent: Host, id: unknown): Promise<Child | unde
   const c: Child = { app, id: String(id), parentId: parent.id, title: past.title, reportBack: true, worktree: past.worktree && existsSync(past.worktree.path) ? past.worktree : undefined };
   children.set(c.id, c);
   try {
-    const h = await app.startHost(c.id, c.worktree?.path ?? parent.cwd, { sessionFile: past.sessionFile, trustProject: parent.state().trust.trusted });
+    const h = await app.startHost(c.id, c.worktree?.path ?? parent.cwd, { sessionFile: past.sessionFile, trustProject: parent.projectTrusted });
     h.setMode(parent.guard.mode);
     attach(app, parent, c, h);
     emitChildren(app);
@@ -210,7 +229,7 @@ const GONE = (id: unknown) => `no session or agent ${id}. It was stopped, or its
 export async function startChild(app: App, parent: Host, o: { title: string; task: string; model?: string; reportBack?: boolean; context?: "fork" | "fresh"; useWorktree?: boolean }) {
   if (startedChild(parent)) throw new ApiError("bad_request", "a child session cannot start child sessions");
   if (listChildren(parent.id).length >= MAX_CHILDREN) throw new ApiError("bad_request", `at most ${MAX_CHILDREN} live child sessions; stop one first`);
-  const title = o.title.trim().slice(0, 80) || o.task.slice(0, 60);
+  const title = o.title.trim().slice(0, 80) || fallbackTitle(o.task) || "Child session";
   const c: Child = { app, id: `${parent.id}-${randomBytes(3).toString("hex")}`.slice(-64), parentId: parent.id, title, reportBack: o.reportBack !== false };
   children.set(c.id, c);
   emitChildren(app);
@@ -223,7 +242,7 @@ export async function startChild(app: App, parent: Host, o: { title: string; tas
     const sessionManager = o.context !== "fork" ? undefined : from
       ? SessionManager.forkFrom(from, cwd, undefined, { parentSession: from })
       : SessionManager.inMemory(cwd, undefined, [psm.getHeader(), ...psm.getEntries()].filter(Boolean) as any);
-    const h = await app.startHost(c.id, cwd, { sessionManager, parentSession: from, trustProject: parent.state().trust.trusted });
+    const h = await app.startHost(c.id, cwd, { sessionManager, parentSession: from, trustProject: parent.projectTrusted });
     h.rename(title);
     h.setMode(parent.guard.mode);
     const m = resolveModel(parent, o.model);
@@ -246,7 +265,7 @@ export async function startChild(app: App, parent: Host, o: { title: string; tas
  */
 export async function openSide(app: App, parent: Host, sessionFile?: string) {
   if (sessionFile) {
-    const live = [...children.values()].find((c) => c.host && samePath(c.host.state().sessionFile, sessionFile));
+    const live = [...children.values()].find((c) => c.host && samePath(c.host.sessionFilePath, sessionFile));
     if (live) return info(live);
     if (!parent.sessionFile(sessionFile)) throw new ApiError("not_found", "unknown session");
   }
@@ -254,9 +273,9 @@ export async function openSide(app: App, parent: Host, sessionFile?: string) {
   const c: Child = { app, id: `${parent.id}-${randomBytes(3).toString("hex")}`.slice(-64), parentId: parent.id, title: "Session", reportBack: false, side: true };
   children.set(c.id, c);
   try {
-    const h = await app.startHost(c.id, parent.cwd, { sessionFile, trustProject: parent.state().trust.trusted });
+    const h = await app.startHost(c.id, parent.cwd, { sessionFile, trustProject: parent.projectTrusted });
     h.setMode(parent.guard.mode);
-    c.title = h.state().name || "Session";
+    c.title = h.sessionName || "Session";
     attach(app, parent, c, h);
     emitChildren(app);
     parent.emit({ t: "sessions_changed" });
@@ -288,15 +307,21 @@ const own = (parent: Host, id: unknown) => {
   return c && c.parentId === parent.id ? c : undefined;
 };
 
-/** Tools a session uses to run child sessions and reach its agents. A child session gets them without session_start. */
 const watched = new WeakSet<App>();
 
+/** Tools a session uses to run child sessions and reach its agents. A child session gets them without start_session. */
 export function childTools(app: App, parent: Host) {
-  // The map is module-wide; forget an App's children when it closes (its hosts are disposed with it).
+  // The maps are module-wide; forget an App's children and inboxes when it closes (its hosts are disposed with it).
   if (!watched.has(app)) {
     watched.add(app);
     app.onDispose(() => {
       for (const c of [...children.values()]) if (c.app === app) (c.unsub?.(), children.delete(c.id));
+      for (const [pid, b] of [...inbox.entries()]) {
+        if (!app.store.data.projects.some((p) => p.id === pid)) continue;
+        b.unwatch();
+        b.waiting?.();
+        inbox.delete(pid);
+      }
     });
   }
   const tools = [

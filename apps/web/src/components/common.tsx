@@ -121,7 +121,7 @@ export function TextModal({ title, text, onClose }: { title: string; text: strin
 }
 
 /** In-app replacement for window.prompt(), which Electron does not implement (it returns null). Resolves to null on cancel. */
-export function askText(title: string, initial = ""): Promise<string | null> {
+export function askText(title: string, initial = "", maxLength = 120): Promise<string | null> {
   return new Promise((resolve) => {
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -137,7 +137,7 @@ export function askText(title: string, initial = ""): Promise<string | null> {
         <Modal onClose={() => done(null)} label={title}>
           <form onSubmit={(e) => (e.preventDefault(), done(v))}>
             <h2>{title}</h2>
-            <input className="input" style={{ width: "100%", marginTop: 12 }} autoFocus value={v} maxLength={120} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setV(e.target.value)} />
+            <input className="input" style={{ width: "100%", marginTop: 12 }} autoFocus value={v} maxLength={maxLength} onFocus={(e) => e.currentTarget.select()} onChange={(e) => setV(e.target.value)} />
             <div className="close-row" style={{ gap: 8 }}>
               <button type="button" className="btn" onClick={() => done(null)}>
                 Cancel

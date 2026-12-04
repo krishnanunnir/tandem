@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../icons";
 import { pcall } from "../actions";
 import { toast } from "../store";
@@ -45,6 +45,13 @@ export default function Changes({ view }: { view: ProjectView }) {
     }
   }, [view.id]);
 
+  // Reset selection and draft commit message when switching projects.
+  useEffect(() => {
+    setSel(null);
+    setPatch(null);
+    setMsg("");
+  }, [view.id]);
+
   // Refresh when the project changes or a turn settles.
   useEffect(() => {
     load();
@@ -53,14 +60,13 @@ export default function Changes({ view }: { view: ProjectView }) {
   useEffect(() => {
     if (!sel) return setPatch(null);
     let off = false;
-    setPatch(null);
     pcall<{ patch: string }>("git.diff", { path: sel.path, staged: sel.staged })
       .then((r) => !off && setPatch(r?.patch ?? ""))
-      .catch((e) => !off && setPatch(""));
+      .catch(() => !off && setPatch(""));
     return () => {
       off = true;
     };
-  }, [sel, status]);
+  }, [view.id, sel, status]);
 
   const run = async (method: string, paths: string[], confirmText?: string) => {
     if (confirmText && !confirm(confirmText)) return;
@@ -73,7 +79,9 @@ export default function Changes({ view }: { view: ProjectView }) {
     setBusy(false);
   };
 
-  if (error) return <Empty icon="git" title="Not a git repository">{error}</Empty>;
+  const lines = useMemo(() => (patch ? parsePatch(patch) : []), [patch]);
+
+  if (error) return <Empty icon="git" title={/not a git repository/i.test(error) ? "Not a git repository" : "Git status unavailable"}>{error}</Empty>;
   if (!status) return <div className="wp-empty">Loading…</div>;
 
   const staged = status.files.filter((f) => f.index && f.index !== " " && f.index !== "?");
@@ -99,15 +107,15 @@ export default function Changes({ view }: { view: ProjectView }) {
         </button>
         <span className="ch-acts">
           {isStaged ? (
-            <button className="icon-btn xs" title="Unstage" disabled={busy} onClick={() => run("git.unstage", [f.path])}>
+            <button className="icon-btn xs" title="Unstage" aria-label={`Unstage ${f.path}`} disabled={busy} onClick={() => run("git.unstage", [f.path])}>
               <Icon name="minus" />
             </button>
           ) : (
             <>
-              <button className="icon-btn xs" title="Revert changes" disabled={busy} onClick={() => run("git.revert", [f.path], `Discard your changes to ${f.path}? This can't be undone.`)}>
+              <button className="icon-btn xs" title="Revert changes" aria-label={`Revert ${f.path}`} disabled={busy} onClick={() => run("git.revert", [f.path], `Discard your changes to ${f.path}? This can't be undone.`)}>
                 <Icon name="undo" />
               </button>
-              <button className="icon-btn xs" title="Stage" disabled={busy} onClick={() => run("git.stage", [f.path])}>
+              <button className="icon-btn xs" title="Stage" aria-label={`Stage ${f.path}`} disabled={busy} onClick={() => run("git.stage", [f.path])}>
                 <Icon name="plus" />
               </button>
             </>
@@ -116,8 +124,6 @@ export default function Changes({ view }: { view: ProjectView }) {
       </div>
     );
   };
-
-  const lines = patch ? parsePatch(patch) : [];
 
   return (
     <div className="changes">

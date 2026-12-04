@@ -259,68 +259,63 @@ pub struct Ctx<'a> {
     pub has_rule: &'a dyn Fn(&str) -> bool,
 }
 
-/// Exact port of `Guard.evaluate`. The second value is true when the verdict is a safety-floor ask
-/// (outside the project, a sensitive file, or a dangerous command) that an "allow" override must not lift.
-pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
+/// Exact port of `Guard.evaluateBase`.
+pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> Verdict {
     if ctx.mode == Mode::Bypass {
-        return (Verdict::new(Action::Allow, "bypass mode"), false);
+        return Verdict::new(Action::Allow, "bypass mode");
     }
-    let paths: Vec<PathBuf> = tool_paths(input).iter().map(|p| real_resolve(ctx.cwd, p)).collect();
-    let outside: Vec<&PathBuf> = paths.iter().filter(|p| !is_inside_parity(ctx.root, p)).collect();
-    let sens: Vec<&PathBuf> = paths
-        .iter()
-        .filter(|p| {
-            // Windows paths use `\`; the patterns are written with `/`.
-            let s = display(p).replace('\\', "/");
-            sensitive().iter().any(|rx| rx.is_match(&s))
-        })
-        .collect();
+    if DELEGATION_TOOLS.contains(&tool) {
+        return Verdict::new(Action::Allow, "delegation; the agent's own tool calls are checked");
+    }
     let has_rule = ctx.has_rule;
 
-    if DELEGATION_TOOLS.contains(&tool) {
-        return (Verdict::new(Action::Allow, "delegation; the agent's own tool calls are checked"), false);
-    }
-
     if READ_ONLY_TOOLS.contains(&tool) {
+        let paths: Vec<PathBuf> = tool_paths(input).iter().map(|p| real_resolve(ctx.cwd, p)).collect();
+        let outside: Vec<&PathBuf> = paths.iter().filter(|p| !is_inside_parity(ctx.root, p)).collect();
         if outside.is_empty() {
-            return (Verdict::new(Action::Allow, "read-only inside the project"), false);
+            return Verdict::new(Action::Allow, "read-only inside the project");
         }
         let dir = display(&dirname(outside[0]));
         let key = format!("dir:{dir}");
         if has_rule(&key) {
-            return (Verdict::new(Action::Allow, "folder allowed"), false);
+            return Verdict::new(Action::Allow, "folder allowed");
         }
         let mut v = Verdict::new(Action::Ask, format!("Reads outside the project: {}", display(outside[0])));
         v.rule = Some(Rule { key, label: format!("reads in {dir}") });
-        return (v, true);
+        return v;
     }
 
     if EDIT_TOOLS.contains(&tool) {
         if ctx.mode == Mode::Plan {
-            return (Verdict::new(Action::Deny, PLAN_REFUSAL), false);
+            return Verdict::new(Action::Deny, PLAN_REFUSAL);
         }
-        if !outside.is_empty() {
-            let mut v = Verdict::new(Action::Ask, format!("Writes outside the project: {}", display(outside[0])));
+        let paths: Vec<PathBuf> = tool_paths(input).iter().map(|p| real_resolve(ctx.cwd, p)).collect();
+        if let Some(out) = paths.iter().find(|p| !is_inside_parity(ctx.root, p)) {
+            let mut v = Verdict::new(Action::Ask, format!("Writes outside the project: {}", display(out)));
             v.warning = Some("outside the project".into());
-            return (v, true);
+            return v;
         }
-        if !sens.is_empty() {
-            let rel = sens[0].strip_prefix(ctx.root).map(display).unwrap_or_else(|_| display(sens[0]));
+        if let Some(sens) = paths.iter().find(|p| {
+            // Windows paths use `\`; the patterns are written with `/`.
+            let s = display(p).replace('\\', "/");
+            sensitive().iter().any(|rx| rx.is_match(&s))
+        }) {
+            let rel = sens.strip_prefix(ctx.root).map(display).unwrap_or_else(|_| display(sens));
             let mut v = Verdict::new(Action::Ask, format!("Writes a sensitive file: {rel}"));
             v.warning = Some("sensitive file".into());
-            return (v, true);
+            return v;
         }
         if ctx.mode == Mode::AcceptEdits || has_rule("tool:edits") {
-            return (Verdict::new(Action::Allow, "edits accepted"), false);
+            return Verdict::new(Action::Allow, "edits accepted");
         }
         let mut v = Verdict::new(Action::Ask, "Edits a file");
         v.rule = Some(Rule { key: "tool:edits".into(), label: "all file edits".into() });
-        return (v, false);
+        return v;
     }
 
     if tool == "bash" {
         if ctx.mode == Mode::Plan {
-            return (Verdict::new(Action::Deny, PLAN_REFUSAL), false);
+            return Verdict::new(Action::Deny, PLAN_REFUSAL);
         }
         let command = js_string(input.as_object().and_then(|o| o.get("command")));
         let warning = bash_warning(&command);
@@ -329,7 +324,7 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
         let outside_path = bash_outside_path(&command, ctx.cwd, ctx.root);
         if let (None, None, Some(p)) = (warning, &outside_path, &prefix) {
             if has_rule(&format!("bash:{p}")) {
-                return (Verdict::new(Action::Allow, format!("`{p}` allowed")), false);
+                return Verdict::new(Action::Allow, format!("`{p}` allowed"));
             }
         }
         let mut v = Verdict::new(
@@ -340,20 +335,20 @@ pub fn evaluate_base(ctx: &Ctx, tool: &str, input: &Value) -> (Verdict, bool) {
         if let (None, Some(p)) = (warning, &prefix) {
             v.rule = Some(Rule { key: format!("bash:{p}"), label: format!("`{p}` commands") });
         }
-        return (v, warning.is_some());
+        return v;
     }
 
     // Extension, MCP and other tools: unknown side effects.
     if ctx.mode == Mode::Plan {
-        return (Verdict::new(Action::Deny, PLAN_REFUSAL), false);
+        return Verdict::new(Action::Deny, PLAN_REFUSAL);
     }
     let key = format!("tool:{tool}");
     if has_rule(&key) {
-        return (Verdict::new(Action::Allow, format!("{tool} allowed")), false);
+        return Verdict::new(Action::Allow, format!("{tool} allowed"));
     }
     let mut v = Verdict::new(Action::Ask, format!("Uses the {tool} tool"));
     v.rule = Some(Rule { key, label: format!("the {tool} tool") });
-    (v, false)
+    v
 }
 
 /// Full evaluation: exact port of `Guard.evaluate` (evaluateBase + the per-tool override layer).
@@ -368,7 +363,7 @@ pub fn evaluate(ctx: &Ctx, tool: &str, input: &Value, overrides: &BTreeMap<Strin
     if ctx.mode == Mode::Bypass {
         return Verdict::new(Action::Allow, "bypass mode");
     }
-    let (base, _) = evaluate_base(ctx, tool, input);
+    let base = evaluate_base(ctx, tool, input);
     let Some(ov) = overrides.get(tool).copied() else { return base };
     if ov == Action::Deny {
         return Verdict::new(Action::Deny, format!("The {tool} tool is disabled in Tandem settings."));

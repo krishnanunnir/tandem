@@ -40,9 +40,18 @@ export function ApprovalCard({ req, top, onDecide }: { req: ApprovalReq; top: bo
     if (!top) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || layers.modals || layers.popovers) return;
-      const typing = composer.isFocused() && composer.get();
-      const other = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !composer.isFocused();
-      if (typing || other) return;
+      const inComposer = composer.isFocused();
+      const other = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !inComposer;
+      if (other) return;
+      // Never hijack digits or Enter while typing in the composer (even if empty, e.g. starting with "1. Don't...").
+      if (inComposer) {
+        if (e.key === "Escape" && !composer.get()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return decide.current("deny");
+        }
+        return;
+      }
       const { sel, opts } = state.current;
       const n = Number(e.key);
       if (n >= 1 && n <= opts.length) {

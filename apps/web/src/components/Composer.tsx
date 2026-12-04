@@ -86,8 +86,12 @@ type Menu =
 
 export function Composer({ view }: { view: ProjectView }) {
   const st = view.state;
+  const draftKey = view.id ? `draft:${view.id}` : "draft";
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
   const q = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(() => storage.get("draft", "") || "");
+  const menuEl = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState(() => storage.get(draftKey, "") || "");
   const [menu, setMenu] = useState<Menu>(null);
   const [images, setImages] = useState<Attached[]>([]);
   const [pop, setPop] = useState<{ kind: "mode" | "model" | "ctx"; el: HTMLElement } | null>(null);
@@ -102,12 +106,19 @@ export function Composer({ view }: { view: ProjectView }) {
   const busy = view.busy;
   const top = view.approvals[view.approvals.length - 1];
 
+  // Scope draft text and attachments per project/session so drafts never bleed across projects.
+  useEffect(() => {
+    setText(storage.get(draftKey, "") || "");
+    setImages([]);
+    setMenu(null);
+  }, [draftKey]);
+
   useEffect(() => {
     composer.bind({
       get: () => q.current?.value ?? "",
       set: (v) => {
         setText(v);
-        storage.set("draft", v);
+        storage.set(draftKeyRef.current, v);
       },
       focus: () => q.current?.focus(),
     });
@@ -115,6 +126,10 @@ export function Composer({ view }: { view: ProjectView }) {
     addEventListener("resize", onResize);
     return () => (composer.bind(null), removeEventListener("resize", onResize));
   }, []);
+
+  useEffect(() => {
+    menuEl.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }, [menu?.sel]);
 
   useEffect(
     () =>
@@ -154,7 +169,7 @@ export function Composer({ view }: { view: ProjectView }) {
 
   const change = (v: string) => {
     setText(v);
-    storage.set("draft", v);
+    storage.set(draftKeyRef.current, v);
   };
 
   const acceptMenu = (m: Menu = menu) => {
@@ -204,21 +219,25 @@ export function Composer({ view }: { view: ProjectView }) {
         return c.run(rest.join(" "));
       }
     }
-    change("");
-    setMenu(null);
     // A shell command (`!cmd`) runs even while a tool call waits for approval.
     if (top && t && !t.startsWith("!")) {
+      change("");
+      setMenu(null);
       approve(top.id, "deny", t);
       app.active?.localUser(t);
       return;
     }
     const imgs = images;
-    setImages([]);
-    sendText(t || "(see attached image)", {
+    const sent = sendText(t || "(see attached image)", {
       as: busy ? (steer ? "steer" : "followUp") : undefined,
       images: imgs.map((i) => ({ data: i.data, mimeType: i.mimeType })),
       urls: imgs.map((i) => i.url),
     });
+    if (sent) {
+      change("");
+      setMenu(null);
+      setImages([]);
+    }
   };
 
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -271,12 +290,14 @@ export function Composer({ view }: { view: ProjectView }) {
         }}
       >
         {menu && (
-          <div className="menu" role="listbox">
+          <div className="menu" role="listbox" ref={menuEl}>
             <div className="menu-h">{menu.kind === "cmd" ? "Commands" : "Files"}</div>
             {menu.kind === "cmd"
               ? menu.items.map((c, k) => (
                   <button
                     key={c.cmd}
+                    role="option"
+                    aria-selected={k === menu.sel}
                     className={cx("menu-i", k === menu.sel && "sel")}
                     onMouseEnter={() => setMenu({ ...menu, sel: k })}
                     onMouseDown={(e) => (e.preventDefault(), acceptMenu({ ...menu, sel: k }))}
@@ -289,6 +310,8 @@ export function Composer({ view }: { view: ProjectView }) {
               : menu.items.map((f, k) => (
                   <button
                     key={f}
+                    role="option"
+                    aria-selected={k === menu.sel}
                     className={cx("menu-i", k === menu.sel && "sel")}
                     onMouseEnter={() => setMenu({ ...menu, sel: k })}
                     onMouseDown={(e) => (e.preventDefault(), acceptMenu({ ...menu, sel: k }))}

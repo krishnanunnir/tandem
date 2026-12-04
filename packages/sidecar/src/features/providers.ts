@@ -96,16 +96,20 @@ export function registerProviders() {
     const apiKey = typeof p.apiKey === "string" && p.apiKey.trim() ? p.apiKey.trim() : "local";
     const config = { name, baseUrl, api, apiKey, models };
 
-    const data = readModelsJson(app);
-    data.providers = { ...(data.providers ?? {}), [id]: config };
-    writeModelsJson(app, data);
-    app.store.setSetting("customProviders", { ...app.customProviders(), [id]: { name, baseUrl, api } });
     try {
       app.modelRuntime.unregisterProvider(id);
     } catch {
       /* not registered yet */
     }
-    app.modelRuntime.registerProvider(id, config as any);
+    try {
+      app.modelRuntime.registerProvider(id, config as any);
+    } catch (err: any) {
+      throw new ApiError("bad_request", String(err?.message ?? err));
+    }
+    const data = readModelsJson(app);
+    data.providers = { ...(data.providers ?? {}), [id]: config };
+    writeModelsJson(app, data);
+    app.store.setSetting("customProviders", { ...app.customProviders(), [id]: { name, baseUrl, api } });
     await app.refreshStates();
     return app.listModels();
   });

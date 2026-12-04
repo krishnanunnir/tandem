@@ -13,12 +13,23 @@ import { dispatch } from "./api.ts";
 import type { App } from "./app.ts";
 import type { WireEvent } from "./host.ts";
 
+export function pushWireEvent(queue: WireEvent[], ev: WireEvent) {
+  if (ev.t === "delta" && queue.length) {
+    const prev = queue[queue.length - 1];
+    if (prev.t === "delta" && prev.p === ev.p && prev.id === ev.id && prev.i === ev.i && prev.k === ev.k && typeof prev.d === "string" && typeof ev.d === "string") {
+      queue[queue.length - 1] = { ...prev, d: prev.d + ev.d };
+      return;
+    }
+  }
+  queue.push(ev);
+}
+
 export function serveStdio(app: App, input = process.stdin, output: { write(s: string): unknown } = process.stdout) {
   const write = (obj: unknown) => output.write(JSON.stringify(obj) + "\n");
   let queue: WireEvent[] = [];
   let timer: NodeJS.Timeout | null = null;
   const unsubscribe = app.subscribe((ev) => {
-    queue.push(ev);
+    pushWireEvent(queue, ev);
     if (!timer) {
       timer = setTimeout(() => {
         timer = null;
@@ -49,6 +60,9 @@ export function serveStdio(app: App, input = process.stdin, output: { write(s: s
   write({ ready: true, pid: process.pid });
   return {
     close: () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      queue = [];
       unsubscribe();
       rl.close();
     },

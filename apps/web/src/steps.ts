@@ -37,13 +37,26 @@ export function activitySummary(tools: ToolView[]) {
 export type Step = Extract<Item, { kind: "thinking" | "tools" }>;
 export const isStep = (it: Item): it is Step => it.kind === "thinking" || it.kind === "tools";
 
-/** Split items into single rows and runs of thinking/tool steps (nothing else between them). */
-export function blocks(items: Item[]): (Item | Step[])[] {
+/**
+ * Split items into single rows and runs of thinking/tool steps (nothing else between them).
+ * Pass `prev` to preserve unchanged `Step[]` array references so React.memo skips finished turns.
+ */
+export function blocks(items: Item[], prev?: (Item | Step[])[]): (Item | Step[])[] {
   const out: (Item | Step[])[] = [];
   for (const it of items) {
     const last = out[out.length - 1];
     if (isStep(it) && Array.isArray(last)) last.push(it);
     else out.push(isStep(it) ? [it] : it);
+  }
+  if (prev?.length) {
+    const byFirst = new Map<string, Step[]>();
+    for (const b of prev) if (Array.isArray(b) && b.length) byFirst.set(b[0].id, b);
+    for (let i = 0; i < out.length; i++) {
+      const b = out[i];
+      if (!Array.isArray(b) || !b.length) continue;
+      const old = byFirst.get(b[0].id);
+      if (old && old.length === b.length && old.every((s, k) => s === b[k])) out[i] = old;
+    }
   }
   return out;
 }

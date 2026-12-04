@@ -5,14 +5,13 @@ import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import type { State } from "../types";
 import { toggleTheme, useTheme } from "../theme";
+import { MOD, shortTitle } from "../util";
 import { Popover } from "./common";
 import { composer } from "./composerApi";
 
 function titleOf(v: ProjectView) {
   if (v.state?.name) return v.state.name;
-  const first = v.items.find((i) => i.kind === "user");
-  const t = first && first.kind === "user" ? first.text.replace(/\s+/g, " ").trim() : "";
-  return t || "New session";
+  return shortTitle(v.firstUserText) || "New session";
 }
 
 function RewindPopover({ anchor, onClose }: { anchor: HTMLElement; onClose: () => void }) {
@@ -76,24 +75,25 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
 
   return (
     <header className="topbar">
-      <button className="icon-btn show-collapsed" onClick={onSidebar} title="Open sidebar (⌘B)" aria-label="Open sidebar">
+      <button className="icon-btn show-collapsed" onClick={onSidebar} title={`Open sidebar (${MOD}B)`} aria-label="Open sidebar">
         <Icon name="panel" />
       </button>
-      <button className="icon-btn show-collapsed" onClick={() => newSession()} title="New session" aria-label="New session">
+      <button className="icon-btn show-collapsed" onClick={() => newSession()} title={`New session (${MOD}⇧O)`} aria-label="New session">
         <Icon name="edit" />
       </button>
       <div className="title-wrap">
         {editing ? (
           <TitleInput
-            initial={st?.name ?? (title === "New session" ? "" : title)}
+            initial={st?.name ?? ""}
+            placeholder={title}
             onDone={(v) => {
               setEditing(false);
-              if (v && v !== st?.name) renameSession(v);
+              if (v && v !== (st?.name ?? "")) renameSession(v);
             }}
           />
         ) : (
           <button className="title" title="Click to rename" onClick={() => setEditing(true)}>
-            {title.length > 90 ? title.slice(0, 90) + "…" : title}
+            {title.length > 60 ? title.slice(0, 60) + "…" : title}
           </button>
         )}
       </div>
@@ -117,7 +117,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
         <button className="icon-btn" title={theme === "dark" ? "Light mode" : "Dark mode"} aria-label="Toggle theme" onClick={toggleTheme}>
           <Icon name={theme === "dark" ? "sun" : "moon"} />
         </button>
-        <button className={"icon-btn" + (panelOpen ? " on" : "")} title="Work panel (⌘J)" aria-label="Toggle work panel" aria-pressed={panelOpen} onClick={onPanel}>
+        <button className={"icon-btn" + (panelOpen ? " on" : "")} title={`Work panel (${MOD}J)`} aria-label="Toggle work panel" aria-pressed={panelOpen} onClick={onPanel}>
           <Icon name="panelRight" />
         </button>
       </div>

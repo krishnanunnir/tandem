@@ -1,18 +1,20 @@
 import { act, openSession } from "../actions";
 import { Icon } from "../icons";
+import { app } from "../store";
 import type { ProjectView } from "../store";
 import type { SessionInfo } from "../types";
-import { cx, fmtAgo } from "../util";
+import { basename, cx, fmtAgo } from "../util";
 import { useCall } from "./useCall";
 
 const AUTO: [number, string][] = [[0, "Off"], [7, "7 days"], [14, "14 days"], [30, "30 days"], [90, "90 days"]];
 
 /** Archived sessions of the active project; the sidebar never lists them. */
 export function ArchivedPane({ view, onClose }: { view: ProjectView; onClose: () => void }) {
-  const list = useCall<SessionInfo[]>("sessions.list", { projectId: view.id, archived: true }, [view.id, view.sessionsVersion]);
+  const pid = app.projectOf(view.id) ?? view.id;
+  const list = useCall<SessionInfo[]>("sessions.list", { projectId: pid, archived: true }, [pid, view.sessionsVersion]);
   const archived = (list.data ?? []).filter((s) => s.archived && s.kind !== "agent");
   const restore = async (s: SessionInfo) => {
-    const l = await act<SessionInfo[]>("session.flags", { projectId: view.id, path: s.path, archived: false, listArchived: true }, "Moved back to the sidebar");
+    const l = await act<SessionInfo[]>("session.flags", { projectId: pid, path: s.path, archived: false, listArchived: true }, "Moved back to the sidebar");
     if (l) list.setData(l);
   };
   const settings = useCall<Record<string, unknown>>("settings.get", {}, []);
@@ -42,7 +44,7 @@ export function ArchivedPane({ view, onClose }: { view: ProjectView; onClose: ()
       ) : list.error ? (
         <p className="muted">{list.error}</p>
       ) : archived.length === 0 ? (
-        <p className="muted">Nothing archived in {view.state?.cwd?.split(/[\\/]/).pop() || "this project"}.</p>
+        <p className="muted">Nothing archived in {view.state?.cwd ? basename(view.state.cwd) : "this project"}.</p>
       ) : (
         archived.map((s) => (
           <div className="ext-row" key={s.path}>

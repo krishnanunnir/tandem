@@ -238,8 +238,6 @@ export type ToolAction = "allow" | "ask" | "deny";
 export class Policy {
   file: string;
   tools: Record<string, ToolAction> = {};
-  /** Notified on every change (the Rust core keeps its own copy in sync). */
-  listeners = new Set<(tool: string, action: ToolAction | null) => void>();
   constructor(file: string) {
     this.file = file;
     try {
@@ -253,7 +251,6 @@ export class Policy {
     if (action) this.tools[tool] = action;
     else delete this.tools[tool];
     writeFileAtomic(this.file, JSON.stringify({ tools: this.tools }, null, 2));
-    for (const fn of this.listeners) fn(tool, action);
   }
 }
 
@@ -358,8 +355,8 @@ export class Guard {
     if (mode === "bypass") return { action: "allow", reason: "bypass mode" };
     const base = this.evaluateBase(toolName, input, mode);
     const override = this.policy?.tools[toolName];
-    if (!override || base.action === "deny") return override === "deny" ? { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` } : base;
     if (override === "deny") return { action: "deny", reason: `The ${toolName} tool is disabled in Tandem settings.` };
+    if (!override || base.action === "deny") return base;
     if (override === "ask" && base.action === "allow") return { action: "ask", reason: `Settings require approval for ${toolName}` };
     if (override === "allow" && base.action === "ask" && !base.warning && !/outside the project|sensitive/i.test(base.reason)) {
       return { action: "allow", reason: `${toolName} allowed in settings` };

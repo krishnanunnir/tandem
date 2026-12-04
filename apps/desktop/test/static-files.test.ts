@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { contentSecurityPolicy, renderIndex, resolveStatic } from "../src/static-files.ts";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "harness-static-")));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const root = path.join(tmp, "dist");
 fs.mkdirSync(path.join(root, "assets"), { recursive: true });
 fs.writeFileSync(path.join(root, "index.html"), '<meta name="harness-token" content="__HARNESS_TOKEN__"><b>__HARNESS_VERSION__</b>');

@@ -9,7 +9,7 @@
 import { useSyncExternalStore } from "react";
 import type { AgentRecord, ApprovalReq, ChildInfo, Project, Snapshot, State, WireEvent, WireMessage } from "./types";
 import { call, desktop, tryCall } from "./transport";
-import { storage } from "./util";
+import { fmtDuration, fmtTokens, storage } from "./util";
 
 // ------------------------------------------------------------------ items
 
@@ -41,8 +41,12 @@ export type Item =
 export interface ProjectView {
   id: string;
   loaded: boolean;
+  loadError: string | null;
   state: State | null;
   items: Item[];
+  hasItems: boolean;
+  firstUserText: string;
+  bashCount: number;
   approvals: ApprovalReq[];
   busy: boolean;
   compacting: boolean;
@@ -72,6 +76,7 @@ export class ProjectStore {
   stale = false;
   private view: ProjectView;
   private published: ProjectView;
+  private publishedMeta: ProjectView;
   private items: Item[] = [];
   private itemsOwned = true;
   private idx = new Map<string, number>();
@@ -80,6 +85,8 @@ export class ProjectStore {
   private live: { id: string; blocks: Map<number, string> } | null = null;
   private pending = new Map<string, string>();
   private listeners = new Set<() => void>();
+  private metaListeners = new Set<() => void>();
+  private metaDirty = false;
   private queued = false;
   private turnTokens = 0;
   private lastModel = "";
@@ -92,8 +99,12 @@ export class ProjectStore {
     this.view = {
       id,
       loaded: false,
+      loadError: null,
       state: null,
       items: [],
+      hasItems: false,
+      firstUserText: "",
+      bashCount: 0,
       approvals: [],
       busy: false,
       compacting: false,
@@ -105,6 +116,7 @@ export class ProjectStore {
       epoch: 0,
     };
     this.published = this.view;
+    this.publishedMeta = this.view;
   }
 
   subscribe = (fn: () => void) => {
@@ -113,8 +125,16 @@ export class ProjectStore {
   };
   getSnapshot = () => this.published;
 
+  /** Subscribe only to non-streaming metadata changes (never fires on text/thinking token deltas). */
+  subscribeMeta = (fn: () => void) => {
+    this.metaListeners.add(fn);
+    return () => this.metaListeners.delete(fn);
+  };
+  getMetaSnapshot = () => this.publishedMeta;
+
   private set(patch: Partial<ProjectView>) {
     this.view = { ...this.view, ...patch };
+    this.metaDirty = true;
     this.schedule();
   }
 
@@ -131,6 +151,7 @@ export class ProjectStore {
       for (const [id, d] of this.pending) {
         const it = this.getItem(id);
         if (it && (it.kind === "text" || it.kind === "thinking")) this.replace({ ...it, text: it.text + d });
+        else if (it && it.kind === "bash" && it.output.length < 200_000) this.replace({ ...it, output: (it.output + d).slice(0, 200_000) });
       }
       this.pending.clear();
     }
@@ -138,7 +159,12 @@ export class ProjectStore {
     this.itemsOwned = false;
     if (this.published === this.view) return;
     this.published = this.view;
-    this.onChange?.(this.view);
+    if (this.metaDirty) {
+      this.metaDirty = false;
+      this.publishedMeta = this.view;
+      this.onChange?.(this.view);
+      for (const fn of this.metaListeners) fn();
+    }
     for (const fn of this.listeners) fn();
   }
 
@@ -155,6 +181,9 @@ export class ProjectStore {
     this.own();
     this.idx.set(it.id, this.items.length);
     this.items.push(it);
+    if (!this.view.hasItems) this.set({ hasItems: true });
+    if (it.kind === "user" && !this.view.firstUserText && it.text) this.set({ firstUserText: it.text });
+    if (it.kind === "bash") this.set({ bashCount: this.view.bashCount + 1 });
   }
   private getItem(id: string): Item | undefined {
     const i = this.idx.get(id);
@@ -187,7 +216,11 @@ export class ProjectStore {
     this.openGroup = null;
     this.live = null;
     this.pending.clear();
-    this.schedule();
+    this.lastUserText = "";
+    this.pendingImages = [];
+    this.turnTokens = 0;
+    this.lastModel = "";
+    this.set({ hasItems: false, firstUserText: "", bashCount: 0, agents: [], loadError: null });
   }
 
   // ---------------------------------------------------------- messages
@@ -231,13 +264,14 @@ export class ProjectStore {
       this.push({ kind: "tools", id, tools: [t] });
     }
     this.toolLoc.set(e.id, this.openGroup!);
+    if (e.name === "bash") this.set({ bashCount: this.view.bashCount + 1 });
   }
 
   private toolEnd(e: { id: string; name: string; isError?: boolean; text?: string; details?: any; ms?: number }) {
     if (!this.getTool(e.id)) this.toolStart({ id: e.id, name: e.name, args: {} });
     const text = e.text ?? "";
     const isError = !!e.isError;
-    const state: ToolView["state"] = isError ? (/declined|denied/i.test(text) ? "denied" : "fail") : "ok";
+    const state: ToolView["state"] = isError ? (DENIED.test(text) ? "denied" : "fail") : "ok";
     const t = this.getTool(e.id)!;
     this.updateTool(e.id, {
       state,
@@ -285,7 +319,7 @@ export class ProjectStore {
         break;
       case "compaction":
         this.openGroup = null;
-        this.push({ kind: "note", id: nid("c"), label: `Context compacted${m.tokensBefore ? ` from ${fmtK(m.tokensBefore)} tokens` : ""}`, title: "Compaction summary", summary: m.summary });
+        this.push({ kind: "note", id: nid("c"), label: `Context compacted${m.tokensBefore ? ` from ${fmtTokens(m.tokensBefore)} tokens` : ""}`, title: "Compaction summary", summary: m.summary });
         break;
       case "branch":
         this.openGroup = null;
@@ -311,6 +345,7 @@ export class ProjectStore {
     for (const a of snap.approvals || []) if (this.getTool(a.toolCallId)) this.updateTool(a.toolCallId, { state: "waiting" });
     this.set({
       loaded: true,
+      loadError: null,
       state: st,
       busy,
       compacting: !!st?.compacting,
@@ -328,9 +363,16 @@ export class ProjectStore {
   load(): Promise<void> {
     return (this.loading ??= (async () => {
       this.stale = false;
-      const snap = await call<Snapshot>("snapshot", { projectId: this.id });
-      this.loadSnapshot(snap);
-      this.flush();
+      if (this.view.loadError) this.set({ loadError: null });
+      try {
+        const snap = await call<Snapshot>("snapshot", { projectId: this.id });
+        this.loadSnapshot(snap);
+        this.flush();
+      } catch (err: any) {
+        this.set({ loadError: err?.message ?? String(err) });
+        this.flush();
+        throw err;
+      }
     })().finally(() => (this.loading = null)));
   }
 
@@ -415,11 +457,15 @@ export class ProjectStore {
         break;
       case "bash_delta": {
         const it = this.getItem(e.id);
-        // Live output is capped; bash_end carries the final (sanitized, truncated) text.
-        if (it?.kind === "bash" && it.output.length < 200_000) this.replace({ ...it, output: it.output + e.delta });
+        // Live output is buffered and capped per frame; bash_end carries the final (sanitized, truncated) text.
+        if (it?.kind === "bash" && it.output.length + (this.pending.get(e.id)?.length ?? 0) < 200_000) {
+          this.pending.set(e.id, (this.pending.get(e.id) ?? "") + (e.delta ?? ""));
+          this.schedule();
+        }
         break;
       }
       case "bash_end": {
+        this.pending.delete(e.id);
         const it = this.getItem(e.id);
         if (it?.kind === "bash") this.replace({ ...it, output: e.output ?? it.output, exitCode: e.exitCode, cancelled: !!e.cancelled, running: false, ms: e.ms });
         break;
@@ -469,8 +515,15 @@ export class ProjectStore {
         this.set({ busy: false, turnStart: null, planBar: plan, sessionsVersion: this.view.sessionsVersion + 1 });
         if (!e.aborted) {
           const name = this.view.state?.project ?? "Agent";
-          const last = this.view.items.findLast((i) => i.kind === "text");
-          notifyAway(this.id, e.error ? `${name}: turn failed` : `${name} finished`, e.error ?? (last?.kind === "text" ? last.text : ""), true);
+          let lastText = "";
+          for (let i = this.items.length - 1; i >= 0; i--) {
+            const it = this.items[i];
+            if (it.kind === "text") {
+              lastText = it.text + (this.pending.get(it.id) ?? "");
+              break;
+            }
+          }
+          notifyAway(this.id, e.error ? `${name}: turn failed` : `${name} finished`, e.error ?? lastText, true);
         }
         break;
       }
@@ -503,8 +556,8 @@ export class ProjectStore {
   private addMeta(ms: number) {
     const bits: string[] = [];
     if (this.lastModel) bits.push(this.lastModel);
-    bits.push(fmtDur(ms));
-    if (this.turnTokens) bits.push(`${fmtK(this.turnTokens)} tokens out`);
+    bits.push(fmtDuration(ms));
+    if (this.turnTokens) bits.push(`${fmtTokens(this.turnTokens)} tokens out`);
     const cost = this.view.state?.stats?.cost;
     if (cost) bits.push(`$${cost.toFixed(cost < 1 ? 3 : 2)} session`);
     let copy = "";
@@ -524,7 +577,9 @@ export class ProjectStore {
     if (st.queue) patch.queue = st.queue;
     if (st.busy && !this.view.turnStart) patch.turnStart = Date.now();
     if (!st.busy && this.view.busy) patch.turnStart = null;
-    if (this.view.state?.sessionFile && this.view.state.sessionFile !== st.sessionFile) patch.sessionsVersion = this.view.sessionsVersion + 1;
+    if (this.view.state?.sessionFile !== st.sessionFile || this.view.state?.name !== st.name) {
+      patch.sessionsVersion = this.view.sessionsVersion + 1;
+    }
     this.set(patch);
   }
 
@@ -562,14 +617,6 @@ export class ProjectStore {
   bumpSessions() {
     this.set({ sessionsVersion: this.view.sessionsVersion + 1 });
   }
-}
-
-const fmtK = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n));
-function fmtDur(ms: number) {
-  if (ms < 1000) return ms + "ms";
-  const s = ms / 1000;
-  if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + "s";
-  return Math.floor(s / 60) + "m " + Math.round(s % 60) + "s";
 }
 
 // ------------------------------------------------------------------ app store
@@ -642,7 +689,13 @@ class AppStore {
     }
   }
 
+  private pruneStores(projects: Project[], children: ChildInfo[]) {
+    const live = new Set([...projects.map((p) => p.id), ...children.map((c) => c.id)]);
+    for (const id of [...this.stores.keys()]) if (!live.has(id)) this.stores.delete(id);
+  }
+
   setProjects(projects: Project[]) {
+    this.pruneStores(projects, this.view.children);
     const patch: Partial<AppView> = { projects };
     const id = this.view.activeId;
     if (!id || !(projects.some((p) => p.id === id) || this.child(id))) {
@@ -667,6 +720,7 @@ class AppStore {
 
   setChildren(children: ChildInfo[]) {
     const active = this.child(this.view.activeId);
+    this.pruneStores(this.view.projects, children);
     this.set({ children });
     // The open child was stopped: go back to the session that started it.
     if (active && !this.child(active.id)) this.activate(active.parentId);
@@ -733,7 +787,7 @@ class AppStore {
   toast(text: string) {
     const t = { id: ++seq, text };
     this.set({ toasts: [...this.view.toasts.slice(-2), t] });
-    setTimeout(() => this.set({ toasts: this.view.toasts.filter((x) => x.id !== t.id) }), 2400);
+    setTimeout(() => this.set({ toasts: this.view.toasts.filter((x) => x.id !== t.id) }), 3800);
   }
 
   async refreshProjects() {
@@ -765,5 +819,7 @@ export function useProject(id: string | null): ProjectView {
   const s = id ? app.project(id) : EMPTY_STORE;
   return useSyncExternalStore(s.subscribe, s.getSnapshot);
 }
-
-export { DENIED };
+export function useProjectMeta(id: string | null): ProjectView {
+  const s = id ? app.project(id) : EMPTY_STORE;
+  return useSyncExternalStore(s.subscribeMeta, s.getMetaSnapshot);
+}

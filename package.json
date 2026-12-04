@@ -1,7 +1,7 @@
 {
   "name": "harness-workspace",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Harness: a fast, local desktop workspace for the pi coding agent",
   "license": "MIT",
   "workspaces": [
@@ -10,15 +10,18 @@
     "apps/web"
   ],
   "scripts": {
+    "dev": "node scripts/dev.mjs",
     "start": "npm -w @harness/sidecar run start --",
     "demo": "npm -w @harness/sidecar run demo --",
     "test": "npm -w @harness/sidecar test && npm -w @harness/desktop test && npm -w @harness/web test",
+    "test:all": "npm test && cargo test -p host-core",
     "build:desktop": "npm -w @harness/desktop run build",
     "desktop": "npm -w @harness/desktop run start --",
     "build:web": "npm -w @harness/web run build",
     "dev:web": "npm -w @harness/web run dev",
     "build": "npm run build:web && npm run build:core && npm run build:desktop",
-    "build:core": "cargo build -p host-core --release"
+    "build:core": "cargo build -p host-core --release",
+    "dist": "npm run build && npm -w @harness/desktop run dist"
   },
   "engines": {
     "node": ">=22.19.0"

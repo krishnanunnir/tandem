@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { ApiError, dispatch } from "./api.ts";
 import type { App } from "./app.ts";
 import type { WireEvent } from "./host.ts";
+import { pushWireEvent } from "./rpc.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..", "..");
@@ -67,12 +68,15 @@ export function createServer(app: App, opts: ServerOptions) {
     if (!queue.length) return;
     const payload = `data: ${JSON.stringify(queue)}\n\n`;
     queue = [];
-    for (const res of clients) res.write(payload);
+    for (const res of clients) {
+      if (res.writableEnded || res.destroyed) clients.delete(res);
+      else res.write(payload);
+    }
   };
   // Coalesce token deltas into one write per frame; everything else goes out on the next tick.
   const unsubscribe = app.subscribe((ev) => {
     if (!clients.size) return;
-    queue.push(ev);
+    pushWireEvent(queue, ev);
     if (!timer) timer = setTimeout(flush, ev.t === "delta" || ev.t === "tool_update" ? 16 : 0);
   });
 
@@ -168,7 +172,13 @@ export function createServer(app: App, opts: ServerOptions) {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
         res.write(`retry: 1000\ndata: ${JSON.stringify([{ t: "hello", projects: app.projects() }])}\n\n`);
         clients.add(res);
-        const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
+        const ping = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            clearInterval(ping);
+            clients.delete(res);
+          } else res.write(": ping\n\n");
+        }, 20_000);
+        ping.unref?.();
         req.on("close", () => {
           clearInterval(ping);
           clients.delete(res);
@@ -185,7 +195,7 @@ export function createServer(app: App, opts: ServerOptions) {
       }
       return send(res, 404, { error: "not found" });
     } catch (err: any) {
-      const code = err instanceof ApiError ? ({ not_found: 404, too_large: 413, forbidden: 403 } as Record<string, number>)[err.code] ?? 400 : 500;
+      const code = err instanceof ApiError ? ({ not_found: 404, too_large: 413, forbidden: 403, conflict: 409, exists: 409 } as Record<string, number>)[err.code] ?? 400 : 500;
       return send(res, code, { error: String(err?.message ?? err), code: err?.code });
     }
   });
@@ -200,8 +210,12 @@ export function createServer(app: App, opts: ServerOptions) {
       }),
     close: () =>
       new Promise<void>((resolve) => {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        queue = [];
         unsubscribe();
         for (const c of clients) c.end();
+        clients.clear();
         server.close(() => resolve());
         server.closeAllConnections?.();
       }),

@@ -6,8 +6,10 @@
 
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import readline from "node:readline";
 import { Type } from "typebox";
 import {
   createAgentSessionFromServices,
@@ -24,10 +26,10 @@ import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
 import { ApiError, samePath } from "./api.ts";
+import { writeFileAtomic } from "./fsutil.ts";
 import { run, SKIP_DIRS } from "./features/workspace.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
 
-/** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
 /**
  * bash with an optional `description`: a few words the UI shows as the command's title ("Run the test suite"), as
  * Claude Code does. pi's bash reads only `command` and `timeout`, so the extra argument is ignored when it runs.
@@ -38,12 +40,13 @@ function describedBash(def: any) {
     parameters: Type.Object({
       ...def.parameters.properties,
       description: Type.Optional(
-        Type.String({ description: "What this command does, in 5-10 words of active voice, e.g. \"List files in the src folder\" or \"Run the unit tests\". Shown to the user as the command's title." }),
+        Type.String({ description: "What this command does, in 4-6 words of active voice, e.g. \"List files in src\" or \"Run unit tests\". Shown to the user as the command's title." }),
       ),
     }),
   };
 }
 
+/** pi's built-in tools; the read-only ones spare the agent from shelling out to ls/grep. */
 export const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
 /** Project-supplied pi resources that require a trust decision before loading. */
@@ -108,8 +111,6 @@ export interface HostOptions {
 export interface HostFeatures {
   extensionFactories?: (host: Host) => any[];
   customTools?: (host: Host) => any[];
-  /** Replacement definitions for pi's built-in tools (e.g. routed through the Rust core). */
-  toolOverrides?: (host: Host) => any[] | undefined;
   resources?: (host: Host) => { skills?: string[]; prompts?: string[]; extensions?: string[]; themes?: string[]; defaultTools?: string[] };
   /** Extra fields merged into State. */
   state?: (host: Host) => Record<string, unknown>;
@@ -129,11 +130,65 @@ function textOf(content: unknown): string {
     .join("\n");
 }
 
-/** Unnamed sessions get a short model-written name once their context passes this many tokens. */
-/** A model reply as a sidebar title: first line, no "Title:", quotes, markdown or trailing period, at most 4 words and 60 characters. */
+const MAX_TITLE_WORDS = 5;
+const DANGLING_END = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into",
+  "is", "it", "of", "on", "or", "that", "the", "these", "this", "those", "to",
+  "was", "were", "which", "with", "about", "after", "before",
+]);
+const TITLE_PREFIX = /^(?:session\s+title|title|name|summary|topic)\s*[:\-–—]\s*/i;
+const WRAP_LEFT = /^[\s"'`“”‘’*#_>•\-–—]+/;
+const WRAP_RIGHT = /[\s"'`“”‘’*#_.,:;!?—–-]+$/;
+const FILLER_START = /^(?:(?:hey|hi|hello|please|pls|can\s+you|could\s+you|would\s+you|will\s+you|help\s+me(?:\s+to)?|i\s+want\s+to|i\s+need\s+to|i'?d\s+like\s+to|i\s+would\s+like\s+to|let'?s)\b[\s,:\-–—]*)+/i;
+
+/**
+ * Normalize a model reply (or raw prompt snippet) into a crisp 4–5 word sidebar title:
+ * strips `<think>` blocks, labels ("Title:"), quotes/markdown, trailing punctuation,
+ * and dangling connector words when clipped.
+ */
 export function cleanTitle(raw: string): string {
-  const line = (raw.trim().split("\n")[0] ?? "").replace(/^\s*title:\s*/i, "").replace(/^["'`*#\s]+|["'`*.\s]+$/g, "");
-  return line.split(/\s+/).slice(0, 4).join(" ").slice(0, 60).trim();
+  const noThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<think>[\s\S]*$/i, "");
+  const firstLine = noThink.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+  let line = firstLine.replace(/^\d+[.)]\s+/, "").replace(WRAP_LEFT, "");
+  line = line.replace(TITLE_PREFIX, "").replace(WRAP_LEFT, "").replace(WRAP_RIGHT, "");
+  if (!line) return "";
+  const all = line.split(/\s+/).filter(Boolean);
+  const clipped = all.length > MAX_TITLE_WORDS;
+  const words = all.slice(0, MAX_TITLE_WORDS);
+  while (words.length > 2) {
+    const tail = words[words.length - 1].replace(/[.,:;!?—–-]+$/, "");
+    if ((clipped || words.length > 3) && DANGLING_END.has(tail.toLowerCase())) words.pop();
+    else break;
+  }
+  let out = words.join(" ").replace(WRAP_RIGHT, "").trim();
+  if (out.length > 60) {
+    const cut = out.slice(0, 60);
+    const sp = cut.lastIndexOf(" ");
+    out = (sp > 20 ? cut.slice(0, sp) : cut).replace(WRAP_RIGHT, "").trim();
+  }
+  return out;
+}
+
+/**
+ * Short 4–5 word fallback title derived from a session's first user message while unnamed.
+ * Never returns pi's synthetic "(no messages)" placeholder or a full sentence.
+ */
+export function fallbackTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "(no messages)") return "";
+  const cmd = skillCommand(trimmed);
+  const cleaned = cmd
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/https?:\/\/\S+/g, " ")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean) ?? "";
+  if (!cleaned) return "";
+  const stripped = cleaned.replace(FILLER_START, "").trim();
+  const base = stripped.split(/\s+/).filter(Boolean).length >= 2 ? stripped : cleaned;
+  let title = cleanTitle(base);
+  if (title && /^[a-z][a-z0-9]*(\s|$)/.test(title)) title = title[0].toUpperCase() + title.slice(1);
+  return title;
 }
 
 function slimDetails(details: any): any {
@@ -146,7 +201,6 @@ function slimDetails(details: any): any {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Convert a pi AgentMessage into the small shape the UI renders. */
 /** A skill the user ran shows as they typed it, `/name args`, not as the instructions pi put in its place. */
 export function skillCommand(text: string) {
   const name = /^<skill name="([^"]+)" location="[^"]*">\n/.exec(text)?.[1];
@@ -156,6 +210,7 @@ export function skillCommand(text: string) {
   return `/${name}${args ? " " + args : ""}`;
 }
 
+/** Convert a pi AgentMessage into the small shape the UI renders. */
 export function wireMessage(m: any): Record<string, unknown> | undefined {
   switch (m?.role) {
     case "user":
@@ -216,15 +271,22 @@ export class Host {
   private msgSeq = 0;
   private liveId: string | null = null;
   private branch = "";
+  private trustResources: string[] = [];
   private trustNeeded = false;
   private trusted: boolean;
   /** Readable while the session is still being created (state() is not). */
   get projectTrusted() { return this.trusted; }
+  get isBusy() { return this.running || !!this.session?.isStreaming; }
+  get sessionFilePath() { return this.session?.sessionFile; }
+  get sessionName() { return this.session?.sessionName; }
   lastError: string | null = null;
   /** True from the moment a prompt is accepted until pi settles (covers pi's async start). */
   private running = false;
-  /** One auto-name attempt per bound session, so a failing model never costs a call every turn. */
+  /** Auto-naming state per bound session: bounded retries, no overlap, cancelled on switch/dispose. */
   private autoNamed = false;
+  private autoNaming = false;
+  private autoNameTries = 0;
+  private autoNameAbort?: AbortController;
 
   constructor(opts: HostOptions) {
     this.opts = opts;
@@ -233,10 +295,11 @@ export class Host {
     this.agentDir = opts.agentDir ?? getAgentDir();
     this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"), opts.policy);
     this.trusted = !!opts.trustProject || this.savedTrust().includes(this.guard.root);
-    this.trustNeeded = projectResources(this.cwd).length > 0;
-    this.guard.onRequest = (req) => this.emit({ t: "approval", req: this.wireApproval(req) });
+    this.trustResources = projectResources(this.cwd);
+    this.trustNeeded = this.trustResources.length > 0;
+    this.guard.onRequest = (req) => this.emit({ t: "approval", req: { ...req } });
     this.guard.onResolved = (id, d) => this.emit({ t: "approval_done", id, allow: d.allow });
-    this.guard.onModeChange = (mode) => this.emit({ t: "state", state: this.state() });
+    this.guard.onModeChange = () => this.emit({ t: "state", state: this.state() });
   }
 
   get session(): AgentSession {
@@ -257,7 +320,16 @@ export class Host {
     }
   }
 
+  private async refreshBranch(emitIfChanged = false) {
+    const next = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || (await git(this.cwd, ["rev-parse", "--short", "HEAD"]));
+    if (next !== this.branch) {
+      this.branch = next;
+      if (emitIfChanged && this.runtime) this.emit({ t: "state", state: this.state() });
+    }
+  }
+
   private async init() {
+    const branchP = this.refreshBranch(false);
     this.modelRuntime = this.opts.modelRuntime ?? await createModelRuntime(this.agentDir, !this.opts.offline);
     await this.startCore();
     const preferred = await this.opts.setupModels?.(this.modelRuntime);
@@ -295,7 +367,7 @@ export class Host {
       let model: any;
       if (preferred) model = modelRuntime.getModel(preferred.provider, preferred.id);
       // A custom tool replaces the built-in of the same name, so bash gets its description argument either way.
-      const base: any[] | undefined = host.sandboxedTools() ?? features?.toolOverrides?.(host);
+      const base: any[] | undefined = host.sandboxedTools();
       const tools = base?.map((t) => (t.name === "bash" ? describedBash(t) : t));
       const created = await createAgentSessionFromServices({
         services,
@@ -315,8 +387,8 @@ export class Host {
         : SessionManager.create(this.cwd, undefined, this.opts.parentSession ? { parentSession: this.opts.parentSession } : undefined));
     this.runtime = await createAgentSessionRuntime(factory as any, { cwd: this.cwd, agentDir, sessionManager });
     this.runtime.setBeforeSessionInvalidate(() => this.guard.cancelAll());
+    await branchP;
     await this.bind();
-    this.branch = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || (await git(this.cwd, ["rev-parse", "--short", "HEAD"]));
   }
 
   private async startCore() {
@@ -348,6 +420,8 @@ export class Host {
   /** (Re)subscribe to the active session after creation or replacement. */
   private async bind() {
     this.unsubscribe?.();
+    this.autoNameAbort?.abort();
+    this.autoNameAbort = undefined;
     const s = this.session;
     await s.bindExtensions({});
     // Keep the user's active tools and add pi's read-only search tools plus feature tools.
@@ -355,10 +429,14 @@ export class Host {
     const want = new Set([...s.getActiveToolNames(), ...DEFAULT_TOOLS, ...(this.opts.features?.resources?.(this).defaultTools ?? [])]);
     s.setActiveToolsByName([...want].filter((n) => all.has(n)));
     this.liveId = null;
-    this.autoNamed = false;
+    this.autoNamed = !!s.sessionName;
+    this.autoNaming = false;
+    this.autoNameTries = 0;
     this.running = s.isStreaming;
     this.unsubscribe = s.subscribe((ev: any) => this.onPiEvent(ev));
     this.emit({ t: "reset", snapshot: this.snapshot() });
+    // If we reopened an older unnamed session that already has a completed reply, give it a crisp 4-5 word title.
+    if (!this.running && !s.sessionName) void this.autoName();
   }
 
   // ---------------------------------------------------------------- events
@@ -424,6 +502,7 @@ export class Host {
       }
       case "tool_execution_end":
         this.fileList = null; // the tool may have added or removed files
+        if (ev.toolName === "bash") void this.refreshBranch(true);
         this.emit({
           t: "tool_end",
           id: ev.toolCallId,
@@ -454,14 +533,13 @@ export class Host {
         this.emit({ t: "state", state: this.state() });
         break;
       case "session_info_changed":
+        this.emit({ t: "state", state: this.state() });
+        this.emit({ t: "sessions_changed" });
+        break;
       case "thinking_level_changed":
         this.emit({ t: "state", state: this.state() });
         break;
     }
-  }
-
-  private wireApproval(req: ApprovalRequest) {
-    return { ...req, input: req.input };
   }
 
   // ---------------------------------------------------------------- state
@@ -472,8 +550,8 @@ export class Host {
     let context: any;
     let stats: any;
     try {
-      context = s.getContextUsage();
-      const st = s.getSessionStats();
+      const st: any = s.getSessionStats();
+      context = st.contextUsage ?? s.getContextUsage();
       stats = { cost: st.cost, tokens: st.tokens.total, toolCalls: st.toolCalls };
     } catch {
       /* stats are best-effort */
@@ -496,7 +574,7 @@ export class Host {
       stats,
       mode: this.guard.mode,
       rules: this.guard.rules(),
-      trust: { needed: this.trustNeeded, trusted: this.trusted, resources: this.trustNeeded ? projectResources(this.cwd) : [] },
+      trust: { needed: this.trustNeeded, trusted: this.trusted, resources: this.trustNeeded ? this.trustResources : [] },
       tools: s.getActiveToolNames(),
       autoCompaction: s.autoCompactionEnabled,
       sandbox: this.core ? { engine: "host-core", version: this.core.version, scrubEnv: this.opts.scrubEnv ?? true } : { engine: "in-process" },
@@ -508,7 +586,7 @@ export class Host {
 
   snapshot() {
     const messages = this.session.messages.map(wireMessage).filter(Boolean);
-    return { state: this.state(), messages, approvals: this.guard.pendingRequests().map((r) => this.wireApproval(r)) };
+    return { state: this.state(), messages, approvals: this.guard.pendingRequests().map((r) => ({ ...r })) };
   }
 
   // ---------------------------------------------------------------- commands
@@ -599,29 +677,76 @@ export class Host {
     return r?.selectedText ?? r?.editorText ?? "";
   }
 
-  /** Name an unnamed session from what the user asked, after its first reply. A name the user set always wins. */
+  /** Name an unnamed session in 4–5 words from what the user asked. A name the user set always wins. */
   private async autoName() {
     const s = this.session;
-    // Wait for a turn that got a reply, so a failed first turn (no auth, aborted) does not use up the one try.
-    if (this.autoNamed || s.sessionName || !s.model || !s.messages.some((m: any) => m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted")) return;
-    this.autoNamed = true;
-    const asked = s.messages.filter((m: any) => m.role === "user").map((m: any) => textOf(m.content).slice(0, 1500)).filter(Boolean);
-    const digest = [...new Set([...asked.slice(0, 3), ...asked.slice(-3)])].join("\n---\n");
+    // Wait for a turn that got a reply, so a failed first turn (no auth, aborted) does not use up a try.
+    if (
+      this.autoNamed ||
+      this.autoNaming ||
+      this.autoNameTries >= 2 ||
+      s.sessionName ||
+      !s.model ||
+      !s.messages.some((m: any) => m.role === "assistant" && m.stopReason !== "error" && m.stopReason !== "aborted")
+    ) {
+      return;
+    }
+    const asked = s.messages
+      .filter((m: any) => m.role === "user")
+      .map((m: any) => skillCommand(textOf(m.content)).trim())
+      .filter((t: string) => t && !/^<(?:child-session|task-notification)\b/.test(t))
+      .map((t: string) => t.slice(0, 1000));
+    const digest = [...new Set([...asked.slice(0, 3), ...asked.slice(-2)])].join("\n---\n");
     if (!digest) return;
+    this.autoNaming = true;
+    this.autoNameTries++;
+    const ac = new AbortController();
+    this.autoNameAbort = ac;
     try {
+      const model: any = s.model;
+      const mustReason = !!model.reasoning && model.thinkingLevelMap?.off === null;
       // The agent's own stream function resolves the provider's auth; a fresh sessionId keeps it off the session's prompt cache.
       const stream: any = await s.agent.streamFunction(
         s.model,
         {
-          systemPrompt: "You name coding sessions. Reply with only a title of 3 to 4 words, in sentence case, saying what the work is about. No quotes, no trailing period.",
+          systemPrompt:
+            "You name coding sessions. Reply with ONLY a crisp 4 to 5 word title in sentence case describing the task. " +
+            "No quotes, no prefix, no trailing period, not a full sentence.",
           messages: [{ role: "user", content: `What the user asked in this session:\n\n${digest}`, timestamp: Date.now() }],
         } as any,
-        { sessionId: randomUUID(), maxTokens: 300, cacheRetention: "none" } as any,
+        {
+          sessionId: randomUUID(),
+          maxTokens: model.reasoning ? 1024 : 80,
+          cacheRetention: "none",
+          signal: ac.signal,
+          ...(mustReason ? { reasoning: "minimal" } : {}),
+        } as any,
       );
-      const name = cleanTitle(textOf((await stream.result()).content));
-      if (name && this.session === s && !s.sessionName) s.setSessionName(name);
-    } catch {
-      /* best-effort: the first message stays the title */
+      const res: any = await stream.result();
+      if (ac.signal.aborted || res?.stopReason === "aborted") return;
+      if (res?.stopReason === "error") {
+        if (res.errorMessage && !/No more faux responses/i.test(res.errorMessage)) console.error(`[harness] auto-name failed: ${res.errorMessage}`);
+        return;
+      }
+      const name = cleanTitle(textOf(res?.content));
+      if (!name) return;
+      if (this.session === s) {
+        this.autoNamed = true;
+        if (!s.sessionName) s.setSessionName(name);
+      } else if (s.sessionFile && !s.sessionName) {
+        // The user switched sessions while naming was in flight: still persist the title to its file.
+        try {
+          SessionManager.open(s.sessionFile).appendSessionInfo(name);
+          this.emit({ t: "sessions_changed" });
+        } catch {
+          /* best-effort */
+        }
+      }
+    } catch (err: any) {
+      if (!ac.signal.aborted) console.error(`[harness] auto-name error: ${err?.message ?? err}`);
+    } finally {
+      if (this.autoNameAbort === ac) this.autoNameAbort = undefined;
+      this.autoNaming = false;
     }
   }
 
@@ -634,8 +759,9 @@ export class Host {
   }
 
   setThinking(level: string) {
+    const prev = this.session.thinkingLevel;
     this.session.setThinkingLevel(level as any);
-    this.emit({ t: "state", state: this.state() });
+    if (this.session.thinkingLevel === prev) this.emit({ t: "state", state: this.state() });
   }
 
   async setModel(provider: string, id: string) {
@@ -706,66 +832,75 @@ export class Host {
   }
 
   /** Parsed session infos by file, with the (mtime, size) key they were parsed at. */
-  private sessionCache = new Map<string, { key: string; info: any }>();
+  private sessionCache = new Map<string, { key: string; info: SessionInfo }>();
+  /** Bounded LRU of searchable session text, keyed by file path and validated against (mtime, size). */
+  private searchTextCache = new Map<string, { key: string; text: string }>();
+  private listInflight = new Map<string, Promise<{ sessions: any[]; more: boolean }>>();
 
   /** This project's session files, newest first by mtime, with the (mtime, size) key the parse cache is checked against. */
-  private sessionFiles(): SessionFiles | undefined {
+  private async sessionFiles(): Promise<SessionFiles | undefined> {
     const dir = this.session.sessionManager.getSessionDir();
     if (!dir) return;
-    let names: string[] = [];
+    let names: string[];
     try {
-      names = fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"));
+      names = (await fsp.readdir(dir)).filter((n) => n.endsWith(".jsonl"));
     } catch {
       return;
     }
     const key = new Map<string, string>();
     const mtime = new Map<string, number>();
-    for (const n of names) {
+    await mapPool(names, 32, async (n) => {
       const full = path.join(dir, n);
       try {
-        const st = fs.statSync(full);
+        const st = await fsp.stat(full);
         key.set(full, `${st.mtimeMs}:${st.size}`);
         mtime.set(full, st.mtimeMs);
       } catch {
         /* vanished */
       }
-    }
+    });
     for (const k of [...this.sessionCache.keys()]) if (!key.has(k)) this.sessionCache.delete(k);
+    for (const k of [...this.searchTextCache.keys()]) if (!key.has(k)) this.searchTextCache.delete(k);
     return { dir, key, mtime, files: [...key.keys()].sort((x, y) => mtime.get(y)! - mtime.get(x)!) };
   }
 
   /**
-   * Parsed infos for `want` only. pi's SessionManager.list parses a whole directory, so hand it just the files that
-   * changed since they were cached, through a temporary directory of symlinks.
-   * The cache keeps infos without `allMessagesText` (a session's whole text); `withText` re-reads it for `want`
-   * and holds it only for this call, so searching never keeps every session's text in memory.
+   * Parsed infos for `want` only, reading only stale files directly (no temp symlink dirs, works on Windows,
+   * never parses the whole directory on cold start or search).
    */
-  private async sessionInfos(all: SessionFiles, want: string[], withText = false): Promise<any[]> {
-    const { dir, key } = all;
-    const texts = new Map<string, string>();
-    const stale = withText ? want : want.filter((f) => this.sessionCache.get(f)?.key !== key.get(f));
+  private async sessionInfos(all: SessionFiles, want: string[], withText = false): Promise<SessionInfo[]> {
+    const { key, mtime } = all;
+    const stale = want.filter((f) => {
+      const k = key.get(f);
+      if (!k) return false;
+      if (this.sessionCache.get(f)?.key !== k) return true;
+      return withText && this.searchTextCache.get(f)?.key !== k;
+    });
     if (stale.length) {
-      let infos: any[];
-      if (stale.length > key.size / 2) infos = await SessionManager.list(this.cwd, dir);
-      else {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "harness-sl-"));
-        try {
-          for (const f of stale) fs.symlinkSync(f, path.join(tmp, path.basename(f)));
-          infos = (await SessionManager.list(this.cwd, tmp)).map((i: any) => ({ ...i, path: path.join(dir, path.basename(i.path)) }));
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
+      await mapPool(stale, 16, async (f) => {
+        const k = key.get(f);
+        if (!k) return;
+        const parsed = await readSessionInfo(f, mtime.get(f) ?? Date.now(), withText);
+        if (!parsed) return;
+        const { allMessagesText, ...info } = parsed;
+        this.sessionCache.set(f, { key: k, info });
+        if (withText && allMessagesText !== undefined) {
+          this.searchTextCache.delete(f);
+          this.searchTextCache.set(f, { key: k, text: allMessagesText });
+          if (this.searchTextCache.size > 200) {
+            const oldest = this.searchTextCache.keys().next().value;
+            if (oldest) this.searchTextCache.delete(oldest);
+          }
         }
-      }
-      for (const { allMessagesText, ...info } of infos) {
-        if (!key.has(info.path)) continue;
-        this.sessionCache.set(info.path, { key: key.get(info.path)!, info });
-        if (withText) texts.set(info.path, allMessagesText ?? "");
-      }
+      });
     }
-    return want.map((f) => {
-      const info = this.sessionCache.get(f)?.info;
-      return info && withText ? { ...info, allMessagesText: texts.get(f) } : info;
-    }).filter(Boolean);
+    return want
+      .map((f) => {
+        const info = this.sessionCache.get(f)?.info;
+        if (!info) return undefined;
+        return withText ? { ...info, allMessagesText: this.searchTextCache.get(f)?.text ?? "" } : info;
+      })
+      .filter((x): x is SessionInfo => !!x);
   }
 
   /** Whether `file` is the open session; the basename check skips resolving paths for every other file. */
@@ -792,13 +927,22 @@ export class Host {
    * - A query: matches among the newest `limit` files only; a bigger `limit` searches further back.
    * `more` says older files were left out.
    */
-  async listSessionsPage(query = "", limit = Infinity, archivedOnly = false): Promise<{ sessions: any[]; more: boolean }> {
+  listSessionsPage(query = "", limit = Infinity, archivedOnly = false): Promise<{ sessions: any[]; more: boolean }> {
+    const reqKey = `${query}\0${limit}\0${archivedOnly}`;
+    const pending = this.listInflight.get(reqKey);
+    if (pending) return pending;
+    const runPage = this._listSessionsPage(query, limit, archivedOnly).finally(() => this.listInflight.delete(reqKey));
+    this.listInflight.set(reqKey, runPage);
+    return runPage;
+  }
+
+  private async _listSessionsPage(query: string, limit: number, archivedOnly: boolean): Promise<{ sessions: any[]; more: boolean }> {
     const store = this.opts.store;
-    const all = this.sessionFiles();
+    const all = await this.sessionFiles();
     if (!all) return { sessions: [], more: false };
-    // File mtimes are enough to find idle sessions, so auto-archive covers every session without parsing any.
-    if (store) this.autoArchive(all.files.map((f) => ({ path: f, modified: all.mtime.get(f) })), store);
     const q = query.trim().toLowerCase();
+    // File mtimes are enough to find idle sessions, so auto-archive covers every session without parsing any.
+    if (store && !q && !archivedOnly) this.autoArchive(all.files.map((f) => ({ path: f, modified: all.mtime.get(f) })), store);
     const more = !archivedOnly && all.files.length > limit;
     // Archived sessions come from the store's flags, so the Archived pane parses only those.
     const want = archivedOnly
@@ -814,12 +958,12 @@ export class Host {
     // Search results leave out what the sidebar hides (empty sessions, subagent runs), so a page is all real rows.
     if (q)
       list = list.filter(
-        (s: any) =>
+        (s) =>
           (this.isOpen(s.path) || (s.messageCount > 0 && !(s.parentSessionPath && /^↳/.test(s.name ?? "")))) &&
           `${s.name ?? ""} ${s.firstMessage ?? ""} ${s.allMessagesText ?? ""}`.toLowerCase().includes(q),
       );
     const sessions = list
-      .map((s: any) => {
+      .map((s) => {
         let snippet: string | undefined;
         if (q && s.allMessagesText) {
           const text = String(s.allMessagesText);
@@ -831,7 +975,7 @@ export class Host {
           path: s.path,
           id: s.id,
           name: s.name,
-          title: (s.name || skillCommand(s.firstMessage ?? "") || "Untitled").replace(/\s+/g, " ").trim().slice(0, 100),
+          title: (s.name?.trim() || fallbackTitle(s.firstMessage ?? "") || "Untitled").slice(0, 100),
           created: +new Date(s.created),
           modified: +new Date(s.modified),
           messages: s.messageCount,
@@ -850,14 +994,14 @@ export class Host {
     const list = new Set(this.savedTrust());
     if (trusted) list.add(this.guard.root);
     else list.delete(this.guard.root);
-    fs.mkdirSync(HARNESS_DIR, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ trusted: [...list].sort() }, null, 2), { mode: 0o600 });
+    writeFileAtomic(file, JSON.stringify({ trusted: [...list].sort() }, null, 2), 0o600);
     this.trusted = trusted;
+    this.trustResources = projectResources(this.cwd);
+    this.trustNeeded = this.trustResources.length > 0;
     await this.session.reload?.();
     this.emit({ t: "state", state: this.state() });
   }
 
-  /** Files for @-mentions: git-tracked when possible, else a bounded walk. */
   /** The project's file list for @-mentions, shared by every keystroke for a few seconds or until a tool call ends. */
   private fileList: { at: number; list: Promise<string[]> } | null = null;
 
@@ -865,7 +1009,7 @@ export class Host {
     if (!this.fileList || Date.now() - this.fileList.at > FILE_LIST_TTL) {
       const list = git(this.cwd, ["ls-files", "--cached", "--others", "--exclude-standard"]).then((out) => {
         const files = out.split("\n").filter(Boolean);
-        return files.length ? files : walk(this.cwd, 50_000);
+        return files.length ? files : walkAsync(this.cwd, 50_000);
       });
       this.fileList = { at: Date.now(), list };
     }
@@ -883,6 +1027,7 @@ export class Host {
   }
 
   async dispose() {
+    this.autoNameAbort?.abort();
     this.guard.cancelAll();
     this.unsubscribe?.();
     await this.runtime.dispose();
@@ -912,14 +1057,14 @@ function fuzzy(s: string, q: string) {
   return false;
 }
 
-function walk(root: string, max: number): string[] {
+async function walkAsync(root: string, max: number): Promise<string[]> {
   const out: string[] = [];
   const stack = [""];
   while (stack.length && out.length < max) {
     const rel = stack.pop()!;
-    let entries: fs.Dirent[] = [];
+    let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+      entries = await fsp.readdir(path.join(root, rel), { withFileTypes: true });
     } catch {
       continue;
     }
@@ -932,6 +1077,100 @@ function walk(root: string, max: number): string[] {
     }
   }
   return out.sort();
+}
+
+async function mapPool<T>(items: T[], limit: number, fn: (item: T) => Promise<void>) {
+  let idx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (idx < items.length) await fn(items[idx++]);
+  });
+  await Promise.all(workers);
+}
+
+const TS_RX = /"timestamp"\s*:\s*"([^"]+)"/;
+
+async function readSessionInfo(filePath: string, fallbackMtime: number, withText: boolean): Promise<SessionInfo | null> {
+  const stream = fs.createReadStream(filePath, { encoding: "utf8" });
+  try {
+    let header: any = null;
+    let messageCount = 0;
+    let firstMessage = "";
+    let name: string | undefined;
+    let lastActivity = 0;
+    const texts: string[] = [];
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      // Skip JSON.parse on bulky toolResult lines (their text is never indexed or displayed in session lists).
+      if (header && line.includes('"type":"message"') && line.includes('"role":"toolResult"')) {
+        messageCount++;
+        const tm = TS_RX.exec(line)?.[1];
+        if (tm) {
+          const ms = Date.parse(tm);
+          if (ms > lastActivity) lastActivity = ms;
+        }
+        continue;
+      }
+      let entry: any;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!header) {
+        if (entry?.type !== "session") return null;
+        header = entry;
+        continue;
+      }
+      if (entry.type === "session_info") {
+        name = typeof entry.name === "string" && entry.name.trim() ? entry.name.trim() : undefined;
+        continue;
+      }
+      if (entry.type !== "message") continue;
+      messageCount++;
+      const msg = entry.message;
+      const ts = typeof msg?.timestamp === "number" ? msg.timestamp : typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+      if (ts > lastActivity) lastActivity = ts;
+      if (!msg || (msg.role !== "user" && msg.role !== "assistant")) continue;
+      if (!withText && (firstMessage || msg.role !== "user")) continue;
+      const text = textOf(msg.content).trim();
+      if (!text) continue;
+      if (!firstMessage && msg.role === "user") firstMessage = text;
+      if (withText) texts.push(text);
+    }
+    if (!header) return null;
+    const headerMs = typeof header.timestamp === "string" ? Date.parse(header.timestamp) : NaN;
+    const modified = lastActivity > 0 ? new Date(lastActivity) : !Number.isNaN(headerMs) ? new Date(headerMs) : new Date(fallbackMtime);
+    return {
+      path: filePath,
+      id: header.id,
+      cwd: typeof header.cwd === "string" ? header.cwd : "",
+      name,
+      parentSessionPath: header.parentSession,
+      created: new Date(header.timestamp ?? fallbackMtime),
+      modified,
+      messageCount,
+      firstMessage,
+      ...(withText ? { allMessagesText: texts.join(" ") } : {}),
+    };
+  } catch {
+    return null;
+  } finally {
+    stream.destroy();
+  }
+}
+
+interface SessionInfo {
+  path: string;
+  id: string;
+  cwd: string;
+  name?: string;
+  parentSessionPath?: string;
+  created: Date;
+  modified: Date;
+  messageCount: number;
+  firstMessage: string;
+  allMessagesText?: string;
 }
 
 type SessionFiles = { dir: string; key: Map<string, string>; mtime: Map<string, number>; files: string[] };

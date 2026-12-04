@@ -74,6 +74,10 @@ fn join_rest(mut base: PathBuf, rest: &[OsString]) -> PathBuf {
 /// Exact port of guard.ts `realResolve`: resolve symlinks of the nearest existing ancestor.
 pub fn real_resolve(cwd: &Path, p: &str) -> PathBuf {
     let abs = resolve_lexical(cwd, p);
+    // Fast path: 1 syscall when the target already exists (the common case).
+    if let Ok(real) = canonical(&abs) {
+        return real;
+    }
     let mut probe = abs.clone();
     let mut rest: Vec<OsString> = Vec::new();
     while !probe.exists() {

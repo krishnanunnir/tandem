@@ -1,11 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "../icons";
-import { act, newSession, openSession, openSettings, renameSession, ui } from "../actions";
-import { app, toast, useApp, useProject } from "../store";
+import { act, newSession, openSession, openSettings, projectAct, renameSession, ui } from "../actions";
+import { app, toast, useApp, useProjectMeta } from "../store";
 import type { ProjectView } from "../store";
 import type { Project, Section, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
-import { cx, dayBucket, shortAgo, storage } from "../util";
+import { cx, dayBucket, MOD, shortAgo, shortTitle, storage } from "../util";
 import { askText, Popover } from "./common";
 import { TitleInput } from "./Topbar";
 import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
@@ -13,7 +13,7 @@ import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./Si
 export async function openFolder() {
   let path: string | null = null;
   if (desktop?.pickFolder) path = await desktop.pickFolder().catch(() => null);
-  else path = await askText("Open a project folder (absolute path on the machine running Tandem)");
+  else path = await askText("Open a project folder (absolute path on the machine running Tandem)", "", 1024);
   if (!path?.trim()) return;
   try {
     const rec = await call<Project>("projects.open", { path: path.trim() });
@@ -110,12 +110,13 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
 }
 
 // Props are primitives or stable references so React.memo skips every row whose content did not change.
-const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
+const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approvals, childId, depth, onChanged, onOpen, sections, drag, limit }: { s: SessionInfo; liveName?: string; active: boolean; busy?: boolean; approvals?: number; childId?: string; depth: number; onChanged: (l: SessionInfo[]) => void; onOpen: (path: string) => void; sections?: Section[]; drag?: boolean; limit: { current: number } }) {
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [editing, setEditing] = useState(false);
+  const shownTitle = liveName || s.title;
   const flag = async (f: { pinned?: boolean; archived?: boolean; section?: string | null }) => {
     setMenu(null);
-    const list = await act<SessionInfo[]>("session.flags", { path: s.path, limit: limit.current, ...f });
+    const list = await projectAct<SessionInfo[]>("session.flags", { path: s.path, limit: limit.current, ...f });
     if (list) onChanged(list);
   };
   return (
@@ -123,16 +124,24 @@ const SessionRow = memo(function SessionRow({ s, active, busy, approvals, childI
       {editing ? (
         <TitleInput
           className="sb-rename"
-          initial={s.name || s.title}
+          initial={liveName || s.name || ""}
+          placeholder={shownTitle}
           onDone={(v) => {
             setEditing(false);
-            if (v && v !== (s.name || s.title)) renameSession(v, active ? undefined : s.path);
+            if (v && v !== (liveName || s.name || "")) renameSession(v, active ? undefined : s.path);
           }}
         />
       ) : (
-      <button className={cx("sb-session", active && "active")} onClick={() => onOpen(s.path)} onDoubleClick={() => setEditing(true)} title={`${s.title}\nDouble-click to rename`}>
+      <button
+        className={cx("sb-session", active && "active")}
+        onClick={(e) => {
+          if (e.detail <= 1) onOpen(s.path);
+        }}
+        onDoubleClick={() => setEditing(true)}
+        title={`${shownTitle}\nDouble-click to rename`}
+      >
         {depth > 0 && <span className="child-ic">↳</span>}
-        <span className="st">{depth > 0 ? s.title.replace(/^\s*↳\s*/, "") : s.title}</span>
+        <span className="st">{depth > 0 ? shownTitle.replace(/^\s*↳\s*/, "") : shownTitle}</span>
         {approvals ? (
           <span className="badge-count" title={`${approvals} waiting for approval`}>
             {approvals}
@@ -243,7 +252,7 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
   const activePath = opening ? pending!.path : cur;
   const { children, status } = useApp();
   // The project's own session; while a child or side session is open it is not `view`, but its row still shows its state.
-  const own = useProject(pid);
+  const own = useProjectMeta(pid);
 
   // Search results are not cached: the cache holds the unfiltered list.
   const fetched = useRef(false);
@@ -361,10 +370,20 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
       );
     const c = children.find((x) => x.sessionFile === r.s.path);
     const here = !c && r.s.path === own.state?.sessionFile;
+    // Overlay live in-memory name immediately so auto-naming & renames show with zero latency.
+    const liveName =
+      r.s.path === cur && view.state?.name
+        ? view.state.name
+        : here && own.state?.name
+          ? own.state.name
+          : c && c.title && c.title !== "Session"
+            ? c.title
+            : undefined;
     return (
       <SessionRow
         key={r.s.path}
         s={r.s}
+        liveName={liveName}
         active={r.s.path === activePath}
         busy={c ? !!status[c.id]?.busy || c.status === "busy" : here && own.busy}
         approvals={c ? status[c.id]?.approvals ?? 0 : here ? own.approvals.length : 0}
@@ -395,9 +414,11 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
   }, []);
 
   // Like Claude Code, a new session only appears once the first message is sent. pi writes its file after the
-  // first reply, so until then show a row titled with that message.
-  const firstUser = view.items.find((it) => it.kind === "user");
-  const starting = ready && !query && !opening && firstUser && !list.some((s) => s.path === cur) ? (view.state?.name || (firstUser as { text: string }).text || "New session").replace(/\s+/g, " ").trim().slice(0, 100) : "";
+  // first reply, so until then show a crisp 4-5 word title for it.
+  const starting =
+    ready && !query && !opening && view.firstUserText && !list.some((s) => s.path === cur)
+      ? view.state?.name || shortTitle(view.firstUserText) || "New session"
+      : "";
 
   return (
     <>
@@ -433,7 +454,7 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
             <div className="sb-row active">
               <div className="sb-session active">
                 <span className="st">{starting}</span>
-                <span className="busy-dot" title="Working" />
+                {view.busy && <span className="busy-dot" title="Working" />}
               </div>
             </div>
           )}
@@ -492,8 +513,15 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     return all.length ? { busy: all.some((s) => s!.busy), approvals: all.reduce((n, s) => n + s!.approvals, 0) } : undefined;
   };
   const [projOpen, setProjOpen] = useState(true);
-  // Warm every project's session list so the first switch to it renders a full list, not a blank one.
-  useEffect(() => projects.forEach((p) => prefetch(p.id)), [projects]);
+  // Warm only the top few projects after initial paint instead of bursting 2*N RPCs on startup.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      projects.slice(0, 3).forEach((p) => {
+        if (p.id !== projectActive) prefetch(p.id);
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [projects, projectActive]);
   return (
     <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Projects and sessions">
       <div className="sb-resize" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDoubleClick={() => (setWidth(SB_DEFAULT), storage.set("sidebarWidth", SB_DEFAULT))} title="Drag to resize" />
@@ -505,10 +533,10 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           Tandem
         </div>
         <div className="grow" />
-        <button className="icon-btn" onClick={() => ui({ t: "palette" })} title="Command palette (⌘K)" aria-label="Command palette">
+        <button className="icon-btn" onClick={() => ui({ t: "palette" })} title={`Command palette (${MOD}K)`} aria-label="Command palette">
           <Icon name="command" />
         </button>
-        <button className="icon-btn" onClick={onCollapse} title="Close sidebar (⌘B)" aria-label="Close sidebar">
+        <button className="icon-btn" onClick={onCollapse} title={`Close sidebar (${MOD}B)`} aria-label="Close sidebar">
           <Icon name="panel" />
         </button>
       </div>
@@ -517,7 +545,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           <span className="plus">
             <Icon name="plus" />
           </span>
-          New session<span className="kbd">⌘⇧O</span>
+          New session<span className="kbd">{MOD}⇧O</span>
         </button>
       </div>
       <div className="sb-scroll">
@@ -555,8 +583,8 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         {projectActive && <Sessions key={projectActive} pid={projectActive} view={view} />}
       </div>
       <div className="sb-foot">
-        <button className="foot-btn" onClick={() => openSettings()} title="Settings (⌘,)">
-          <Icon name="settings" /> Settings <span className="kbd">⌘,</span>
+        <button className="foot-btn" onClick={() => openSettings()} title={`Settings (${MOD},)`}>
+          <Icon name="settings" /> Settings <span className="kbd">{MOD},</span>
         </button>
       </div>
     </aside>

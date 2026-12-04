@@ -62,8 +62,8 @@ export function Suggestions() {
               <Icon name={ic} />
             </span>
             <span>
-              <div className="h">{h}</div>
-              <div className="d">{d}</div>
+              <span className="h" style={{ display: "block" }}>{h}</span>
+              <span className="d" style={{ display: "block" }}>{d}</span>
             </span>
           </button>
         ))}

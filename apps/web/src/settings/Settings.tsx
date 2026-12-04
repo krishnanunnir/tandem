@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "../icons";
 import type { ProjectView } from "../store";
 import { Modal } from "../components/common";
@@ -12,6 +12,9 @@ import { AppearancePane, ProjectPane, ShortcutsPane } from "./Project";
 
 export default function Settings({ tab, focus, view, onClose }: { tab?: string; focus?: string; view: ProjectView; onClose: () => void }) {
   const [cur, setCur] = useState(tab && SETTINGS_TABS.some((t) => t[0] === tab) ? tab : "models");
+  useEffect(() => {
+    if (tab && SETTINGS_TABS.some((t) => t[0] === tab)) setCur(tab);
+  }, [tab]);
   return (
     <Modal onClose={onClose} className="wide settings" label="Settings">
       <div className="modal-top">
