@@ -317,11 +317,13 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   const [query, setQuery] = useState("");
   const [workingOpen, setWorkingOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
-  const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
+  const [pending, setPending] = useState<{ pid: string; path: string } | null>(null);
 
   const cur = view.state?.sessionFile;
-  if (pending && pending.from !== cur) setPending(null);
-  const opening = !!pending && pending.from === cur;
+  const opening = !!pending && !(projectActive === pending.pid && cur === pending.path);
+  useEffect(() => {
+    if (pending && projectActive === pending.pid && cur === pending.path) setPending(null);
+  }, [pending, projectActive, cur]);
   const activePath = opening ? pending!.path : cur;
 
   // Store loaded session data per project.
@@ -339,8 +341,17 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   const workingSinceRef = useRef<Map<string, number>>(new Map());
 
   const onOpen = useCallback((pid: string, path: string) => {
-    setPending({ path, from: app.active?.getSnapshot().state?.sessionFile });
-    openSession(path, pid).then((ok) => !ok && setPending(null), () => setPending(null));
+    const curPid = app.projectOf(app.v.activeId);
+    const curFile = app.active?.getSnapshot().state?.sessionFile;
+    if (curPid === pid && curFile === path) {
+      requestAnimationFrame(() => composer.focus({ soft: true }));
+      return;
+    }
+    setPending({ pid, path });
+    openSession(path, pid).then(
+      (ok) => !ok && setPending((p) => (p?.path === path ? null : p)),
+      () => setPending((p) => (p?.path === path ? null : p)),
+    );
   }, []);
 
   const onFlag = useCallback(async (pid: string, path: string, f: { pinned?: boolean; archived?: boolean }) => {
@@ -388,9 +399,12 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
 
         const c = children.find((x) => x.sessionFile === s.path);
         const here = !c && s.path === ownSessionFile;
-        const isCurrent = p.id === projectActive && s.path === activePath;
+        // Only overlay live `view.state` onto the session that is actually loaded — never onto an optimistically
+        // clicked `pending` target, otherwise the outgoing session's title briefly flashes on the clicked card.
+        const isLoadedCurrent = p.id === projectActive && s.path === cur;
+        const isHighlighted = opening ? p.id === pending!.pid && s.path === pending!.path : isLoadedCurrent;
         const liveName =
-          isCurrent && view.state?.name
+          isLoadedCurrent && view.state?.name
             ? view.state.name
             : here && ownName
               ? ownName
@@ -400,7 +414,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
 
         const busy = c ? !!status[c.id]?.busy || c.status === "busy" : here && ownBusy;
         const approvals = c ? status[c.id]?.approvals ?? 0 : here ? ownApprovals : 0;
-        const interrupted = isCurrent ? !!view.state?.interrupted : here ? ownInterrupted : false;
+        const interrupted = isLoadedCurrent ? !!view.state?.interrupted : here ? ownInterrupted : false;
         const settled = !!s.archived;
 
         if (q) {
@@ -413,7 +427,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           project: p,
           s,
           liveName,
-          active: isCurrent,
+          active: isHighlighted,
           busy,
           approvals,
           interrupted,
@@ -454,10 +468,10 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     }
 
     return { activeFeed, workingFeed, settledFeed, startingRow };
-  }, [trackedProjects, byProj, query, projectActive, ownActive, status, children, activePath, view, opening, cur, projects]);
+  }, [trackedProjects, byProj, query, projectActive, ownActive, status, children, activePath, view, opening, pending, cur, projects]);
 
   const activeProjectObj = projectActive ? projects.find((p) => p.id === projectActive) : null;
-  const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow;
+  const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow && !opening;
 
   return (
     <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Threads">
