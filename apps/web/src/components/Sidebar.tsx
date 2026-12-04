@@ -470,7 +470,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     return { activeFeed, workingFeed, settledFeed, startingRow };
   }, [trackedProjects, byProj, query, projectActive, ownActive, status, children, activePath, view, opening, pending, cur, projects]);
 
-  const activeProjectObj = projectActive ? projects.find((p) => p.id === projectActive) : null;
   const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow && !opening;
 
   return (
@@ -532,26 +531,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
       </div>
 
       <div className="sb-feed">
-        {isNewSession && activeProjectObj && !query && (
-          <div className="sb-row t-wrap active">
-            <button
-              className="t-card active t-draft"
-              onClick={() => (composer.focus(), composer.pulse())}
-              title={`New session in ${activeProjectObj.name}`}
-            >
-              <div className="t-meta">
-                <span className={cx("p-tag", folderTone(activeProjectObj.id || activeProjectObj.name))}>
-                  {folderCode(activeProjectObj.name)}
-                </span>
-                <span className="p-name">{activeProjectObj.name}</span>
-                <span className="t-right">
-                  <span className="draft-pill">New</span>
-                </span>
-              </div>
-              <div className="t-title">New session</div>
-            </button>
-          </div>
-        )}
         {startingRow && (
           <div className="sb-row t-wrap active">
             <div className="sb-session t-card active">
