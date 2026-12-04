@@ -7,7 +7,6 @@ import { MOD } from "../util";
 export function Hero({ state }: { state: State | null }) {
   const noModel = state && !state.model;
   const project = state?.project;
-  const thinking = state?.thinking && state.thinking !== "off" ? state.thinking : null;
 
   return (
     <div className="hero">
@@ -24,22 +23,14 @@ export function Hero({ state }: { state: State | null }) {
             </button>
           </p>
         </>
-      ) : (
+      ) : state?.branch ? (
         <div className="hero-ctx">
-          {state?.branch && (
-            <span className="hero-pill mono" title={state.cwd}>
-              <span className="hero-dot" />
-              {state.branch}
-            </span>
-          )}
-          {state?.model && (
-            <span className="hero-pill">
-              {state.model.name}
-              {thinking ? ` · ${thinking}` : ""}
-            </span>
-          )}
+          <span className="hero-pill mono" title={state.cwd}>
+            <span className="hero-dot" />
+            {state.branch}
+          </span>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

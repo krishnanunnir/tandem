@@ -285,100 +285,6 @@ function ProjectDataLoader({
   return null;
 }
 
-function FoldersPopover({
-  anchor,
-  projects,
-  activeProjectId,
-  filterPid,
-  onFilter,
-  onClose,
-}: {
-  anchor: HTMLElement;
-  projects: Project[];
-  activeProjectId: string | null;
-  filterPid: string | null;
-  onFilter: (pid: string | null) => void;
-  onClose: () => void;
-}) {
-  return (
-    <Popover anchor={anchor} onClose={onClose} width={250} align="left" className="menu-pop">
-      <div className="pop-h">Folders</div>
-      {projects.length > 1 && (
-        <button
-          className={cx("pop-i", !filterPid && "sel")}
-          onClick={() => {
-            onFilter(null);
-            onClose();
-          }}
-        >
-          {!filterPid ? <Icon name="check" className="ck" /> : <span className="sp" />}
-          <span className="txt">All folders</span>
-          <span className="sub mono">{projects.length}</span>
-        </button>
-      )}
-      {projects.map((p) => {
-        const code = folderCode(p.name);
-        const tone = folderTone(p.id || p.name);
-        const isFiltered = filterPid === p.id;
-        return (
-          <div key={p.id} className="pop-folder-row">
-            <button
-              className={cx("pop-i", (isFiltered || (!filterPid && p.id === activeProjectId && projects.length === 1)) && "sel")}
-              title={p.path}
-              onClick={() => {
-                if (projects.length > 1) onFilter(isFiltered ? null : p.id);
-                app.activate(p.id);
-                onClose();
-              }}
-            >
-              <span className={cx("p-tag", tone)}>{code}</span>
-              <span className="txt">{p.name}</span>
-              {p.id === activeProjectId && <span className="sub">active</span>}
-            </button>
-            <button
-              className="icon-btn xs"
-              title={`New session in ${p.name}`}
-              aria-label={`New session in ${p.name}`}
-              onClick={() => {
-                onClose();
-                void newSession(p.id);
-              }}
-            >
-              <Icon name="plus" />
-            </button>
-            <button
-              className="icon-btn xs"
-              title={`Remove ${p.name} from Tandem`}
-              aria-label={`Remove ${p.name}`}
-              onClick={async () => {
-                onClose();
-                if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
-                if (filterPid === p.id) onFilter(null);
-                const list = await act<Project[]>("projects.remove", { id: p.id });
-                if (list) app.setProjects(list);
-              }}
-            >
-              <Icon name="trash" />
-            </button>
-          </div>
-        );
-      })}
-      <div className="pop-sep" />
-      <button
-        className="pop-i"
-        onClick={() => {
-          onClose();
-          void openFolder();
-        }}
-      >
-        <Icon name="folderPlus" />
-        <span className="txt">Open folder…</span>
-        <span className="sub mono">{MOD}O</span>
-      </button>
-    </Popover>
-  );
-}
-
 const SB_DEFAULT = 276;
 const sbClamp = (w: number) => Math.round(Math.min(480, Math.max(220, w)));
 
@@ -409,10 +315,8 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   const projectActive = app.projectOf(activeId);
   const ownActive = useProjectMeta(projectActive);
   const [query, setQuery] = useState("");
-  const [filterPid, setFilterPid] = useState<string | null>(null);
   const [workingOpen, setWorkingOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
-  const [foldersAnchor, setFoldersAnchor] = useState<HTMLElement | null>(null);
   const [pending, setPending] = useState<{ path: string; from?: string } | null>(null);
 
   const cur = view.state?.sessionFile;
@@ -466,7 +370,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     const settledFeed: UnifiedRow[] = [];
 
     for (const p of trackedProjects) {
-      if (filterPid && p.id !== filterPid) continue;
       const data = byProj[p.id];
       if (!data) continue;
       const psSnap = app.project(p.id).getSnapshot();
@@ -541,7 +444,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     let startingRow: { project: Project; title: string; busy: boolean } | null = null;
     if (!q && !opening && view.firstUserText && projectActive && (!cur || !seenPaths.has(cur))) {
       const proj = projects.find((x) => x.id === projectActive);
-      if (proj && (!filterPid || filterPid === proj.id)) {
+      if (proj) {
         startingRow = {
           project: proj,
           title: view.state?.name || shortTitle(view.firstUserText) || "New session",
@@ -551,10 +454,10 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     }
 
     return { activeFeed, workingFeed, settledFeed, startingRow };
-  }, [trackedProjects, byProj, filterPid, query, projectActive, ownActive, status, children, activePath, view, opening, cur, projects]);
+  }, [trackedProjects, byProj, query, projectActive, ownActive, status, children, activePath, view, opening, cur, projects]);
 
-  const filterProject = filterPid ? projects.find((p) => p.id === filterPid) : null;
   const activeProjectObj = projectActive ? projects.find((p) => p.id === projectActive) : null;
+  const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow;
 
   return (
     <aside className="sidebar" ref={aside} style={{ "--sidebar-w": width + "px" } as React.CSSProperties} aria-label="Threads">
@@ -604,24 +507,37 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           <Icon name="panel" />
         </button>
         <button
-          className="icon-btn sm sb-item primary"
-          onClick={() => void newSession(filterPid ?? undefined)}
-          title={`New session${filterProject ? ` in ${filterProject.name}` : ""} (${MOD}N)`}
+          className={cx("icon-btn sm sb-item primary", isNewSession && "is-on")}
+          onClick={() => void newSession()}
+          title={`New session (${MOD}N)`}
           aria-label="New session"
+          aria-pressed={isNewSession}
         >
           <Icon name="edit" />
         </button>
       </div>
 
-      {filterProject && (
-        <div className="sb-filter-bar">
-          <span className={cx("p-tag", folderTone(filterProject.id || filterProject.name))}>{folderCode(filterProject.name)}</span>
-          <span className="grow">{filterProject.name}</span>
-          <button className="link" onClick={() => setFilterPid(null)}>Show all</button>
-        </div>
-      )}
-
       <div className="sb-feed">
+        {isNewSession && activeProjectObj && !query && (
+          <div className="sb-row t-wrap active">
+            <button
+              className="t-card active t-draft"
+              onClick={() => (composer.focus(), composer.pulse())}
+              title={`New session in ${activeProjectObj.name}`}
+            >
+              <div className="t-meta">
+                <span className={cx("p-tag", folderTone(activeProjectObj.id || activeProjectObj.name))}>
+                  {folderCode(activeProjectObj.name)}
+                </span>
+                <span className="p-name">{activeProjectObj.name}</span>
+                <span className="t-right">
+                  <span className="draft-pill">New</span>
+                </span>
+              </div>
+              <div className="t-title">New session</div>
+            </button>
+          </div>
+        )}
         {startingRow && (
           <div className="sb-row t-wrap active">
             <div className="sb-session t-card active">
@@ -721,30 +637,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         <button className="icon-btn sm" onClick={() => ui({ t: "palette" })} title={`Command palette (${MOD}K)`} aria-label="Command palette">
           <Icon name="command" />
         </button>
-        <div className="grow" />
-        {projects.length > 0 && (
-          <button
-            className={cx("sb-folders-btn", !!foldersAnchor && "on")}
-            onClick={(e) => setFoldersAnchor((a) => (a ? null : e.currentTarget))}
-            title="Switch or filter folders"
-            aria-expanded={!!foldersAnchor}
-          >
-            <span className="mono">{projects.length === 1 ? activeProjectObj?.name || "1 folder" : `${projects.length} folders`}</span>
-            <Icon name="chevdown" className="chev-xs" />
-          </button>
-        )}
       </div>
-
-      {foldersAnchor && (
-        <FoldersPopover
-          anchor={foldersAnchor}
-          projects={projects}
-          activeProjectId={projectActive}
-          filterPid={filterPid}
-          onFilter={setFilterPid}
-          onClose={() => setFoldersAnchor(null)}
-        />
-      )}
     </aside>
   );
 }

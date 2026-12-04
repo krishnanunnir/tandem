@@ -256,36 +256,49 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
   };
   const home = (p: string) => p.replace(/^\/Users\/[^/]+|^\/home\/[^/]+/, "~");
   return (
-    <Popover anchor={anchor} onClose={onClose} width={340}>
-      {projects.length > 4 && (
-        <div className="pop-search">
-          <input
-            ref={input}
-            placeholder="Search folders"
-            spellCheck={false}
-            value={f}
-            onChange={(e) => (setF(e.target.value), setSel(0))}
-            onKeyDown={onNavKey}
-          />
-        </div>
-      )}
-      <div className="pop-list" ref={listEl} tabIndex={projects.length > 4 ? undefined : -1} onKeyDown={projects.length > 4 ? undefined : onNavKey} role="listbox" aria-label="Project folders">
+    <Popover anchor={anchor} onClose={onClose} width={300}>
+      <div className="pop-search">
+        <input
+          ref={input}
+          placeholder="Search folders…"
+          spellCheck={false}
+          value={f}
+          onChange={(e) => (setF(e.target.value), setSel(0))}
+          onKeyDown={onNavKey}
+        />
+      </div>
+      <div className="pop-list" ref={listEl} role="listbox" aria-label="Project folders">
         {items.length > 0 && <div className="pop-h">Recent</div>}
         {f && !items.length && <div className="sb-empty">No folders match</div>}
         {items.map((p, i) => (
-          <button key={p.id} role="option" aria-selected={p.id === activeId} className={cx("pop-i folder-i", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => pick(i)} title={p.path}>
-            {p.id === activeId ? <Icon name="check" className="ck" /> : <span className="sp" />}
-            <span className="folder-txt">
-              <span className="txt">{p.name}</span>
-              <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
-            </span>
-            {status[p.id]?.approvals ? <ApprovalChip count={status[p.id].approvals} /> : status[p.id]?.busy ? <OrbitalSpinner size="sm" label="Working" /> : null}
-          </button>
+          <div key={p.id} className="pop-folder-row">
+            <button role="option" aria-selected={p.id === activeId} className={cx("pop-i folder-i", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => pick(i)} title={p.path}>
+              <span className="folder-txt">
+                <span className="txt">{p.name}</span>
+                <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
+              </span>
+              {status[p.id]?.approvals ? <ApprovalChip count={status[p.id].approvals} /> : status[p.id]?.busy ? <OrbitalSpinner size="sm" label="Working" /> : null}
+              {p.id === activeId && <Icon name="check" className="ck" />}
+            </button>
+            <button
+              className="icon-btn xs pop-folder-rm"
+              title={`Remove ${p.name} from Tandem`}
+              aria-label={`Remove ${p.name}`}
+              onClick={async (e) => {
+                e.stopPropagation();
+                if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
+                const list = await act<Project[]>("projects.remove", { id: p.id });
+                if (list) app.setProjects(list);
+              }}
+            >
+              <Icon name="x" />
+            </button>
+          </div>
         ))}
         <div className="pop-div" />
         <button className={cx("pop-i", sel === items.length && "sel")} onMouseEnter={() => setSel(items.length)} onClick={() => pick(items.length)}>
           <Icon name="folderPlus" />
-          <span className="txt">Open folder…</span>
+          <span className="txt">Open a folder</span>
         </button>
       </div>
     </Popover>

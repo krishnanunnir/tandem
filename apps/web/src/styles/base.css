@@ -146,11 +146,18 @@ svg { flex: none; }
   border-bottom: 0.5px solid var(--border);
 }
 .sb-top .icon-btn.sb-item.primary {
-  width: 28px; height: 28px; padding: 0; border: 0;
-  background: transparent; box-shadow: none; color: var(--fg-muted);
+  width: 28px; height: 28px; padding: 0;
+  border: 0.5px solid var(--border);
+  background: var(--bg-hover); box-shadow: none; color: var(--fg-soft);
   display: inline-grid; place-items: center; flex: none;
 }
-.sb-top .icon-btn.sb-item.primary:hover { background: var(--bg-hover); color: var(--fg); transform: none; }
+.sb-top .icon-btn.sb-item.primary:hover { background: var(--bg-active); border-color: var(--border-strong); color: var(--fg); transform: none; }
+.sb-top .icon-btn.sb-item.primary.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
+  color: var(--accent);
+}
+.sb-top .icon-btn.sb-item.primary.is-on svg { color: var(--accent); }
 .sb-top .icon-btn.sb-item.primary:active { background: var(--bg-active); transform: scale(.95); }
 .sb-srch-inline {
   flex: 1; min-width: 0; position: relative;
