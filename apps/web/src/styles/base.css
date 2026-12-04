@@ -157,9 +157,10 @@ svg { flex: none; }
   display: flex; align-items: center; gap: 10px;
   padding: 7px 10px; border-radius: 9px;
   color: var(--fg-soft); font-size: 14px; text-align: left; width: 100%;
-  transition: background .12s;
+  transition: background .12s, transform .12s var(--ease);
 }
 .sb-item:hover { background: var(--bg-hover); }
+.sb-item:active { background: var(--bg-active); transform: scale(.985); }
 .sb-item svg { width: 17px; height: 17px; color: var(--fg-muted); }
 .sb-item .kbd { margin-left: auto; }
 .sb-item.primary { color: var(--fg); font-weight: 500; }
@@ -171,6 +172,7 @@ svg { flex: none; }
   transition: transform .2s var(--ease);
 }
 .sb-item.primary:hover .plus { transform: rotate(90deg) scale(1.05); }
+.sb-item.primary:active .plus { transform: rotate(90deg) scale(.94); }
 .sb-item.primary .plus svg { width: 14px; height: 14px; color: var(--accent-fg); }
 
 .sb-search {
@@ -242,6 +244,20 @@ svg { flex: none; }
 .chip svg { width: 13px; height: 13px; }
 .chip.mono { font-size: 12px; }
 .chip .sep { width: 1px; height: 12px; background: var(--border-strong); }
+.chip-branch {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin: -3px -7px -3px -3px; padding: 3px 8px 3px 6px; border-radius: 999px;
+  color: var(--fg-soft); transition: background .12s, color .12s;
+}
+.chip-branch:hover, .chip-branch.on { background: var(--bg-hover); color: var(--fg); }
+.chip-branch .chip-chev { width: 11px; height: 11px; color: var(--fg-faint); margin-left: -2px; }
+.chip-branch:hover .chip-chev, .chip-branch.on .chip-chev { color: var(--fg-muted); }
+.pr-num { font-size: 11.5px; color: var(--accent); flex: none; }
+.pop-branch .pop-i .sub { max-width: 42%; overflow: hidden; text-overflow: ellipsis; }
+.pop-warn {
+  font-size: 11.5px; color: var(--amber); background: var(--amber-soft);
+  padding: 5px 12px; border-bottom: 0.5px solid var(--border);
+}
 .top-right { display: flex; align-items: center; gap: 4px; }
 
 .scroller { flex: 1; overflow-y: auto; overflow-x: hidden; scroll-behavior: auto; }
@@ -254,19 +270,27 @@ svg { flex: none; }
   min-height: 100%;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 40px 24px 20px; text-align: center;
-  animation: fade-up .5s var(--ease) both;
 }
 .hero .mark-badge {
-  width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; margin-bottom: 20px;
-  background: var(--accent-soft); box-shadow: inset 0 0 0 0.5px var(--accent-ring);
-  animation: spin-in 1s var(--ease) both;
+  position: relative;
+  width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; margin-bottom: 18px;
+  background: var(--accent-soft); box-shadow: inset 0 0 0 0.5px var(--accent-ring), 0 6px 20px -8px var(--accent-ring);
+  animation: hero-mark .32s var(--ease) both;
 }
-.hero .mark-badge .spark { width: 38px; height: 38px; color: var(--accent); }
+.hero .mark-badge::before {
+  content: ""; position: absolute; inset: -16px; border-radius: 50%; pointer-events: none; z-index: -1;
+  background: radial-gradient(circle, var(--accent-soft) 0%, transparent 72%);
+}
+.hero .mark-badge .spark { width: 36px; height: 36px; color: var(--accent); }
 .hero h1 {
   font-family: var(--display); font-weight: 650; font-size: clamp(28px, 3.6vw, 36px);
   letter-spacing: -0.03em; margin: 0 0 8px; line-height: 1.15; color: var(--fg);
+  animation: fade-up .28s var(--ease) .03s both;
 }
-.hero p { margin: 0; color: var(--fg-muted); font-size: 15px; }
+.hero p {
+  margin: 0; color: var(--fg-muted); font-size: 15px;
+  animation: fade-up .28s var(--ease) .07s both;
+}
 .hero p code { font-family: var(--mono); font-size: 13px; background: var(--bg-hover); padding: 2px 6px; border-radius: 6px; color: var(--fg-soft); }
 .suggest {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
@@ -277,17 +301,24 @@ svg { flex: none; }
   border: 0.5px solid var(--border); background: var(--bg-raised);
   box-shadow: var(--shadow-sm);
   display: flex; gap: 11px; align-items: flex-start;
-  transition: transform .18s var(--ease), box-shadow .18s, border-color .18s;
+  transition: transform .18s var(--ease), box-shadow .18s, border-color .18s, background .15s;
+  animation: suggest-in .26s var(--ease) both;
 }
+.suggest button:nth-child(1) { animation-delay: .05s; }
+.suggest button:nth-child(2) { animation-delay: .08s; }
+.suggest button:nth-child(3) { animation-delay: .11s; }
+.suggest button:nth-child(4) { animation-delay: .14s; }
 .suggest button:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); border-color: var(--border-strong); }
+.suggest button:active { transform: translateY(0) scale(.99); }
 .suggest .ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
 .suggest .ic svg { width: 16px; height: 16px; }
 .suggest .h { font-size: 14px; font-weight: 550; color: var(--fg); line-height: 1.35; }
 .suggest .d { font-size: 12.5px; color: var(--fg-muted); line-height: 1.4; margin-top: 2px; }
 
 .main.empty .scroller { flex: 0 0 auto; margin-top: auto; overflow: visible; }
-.main.empty .hero { min-height: 0; padding: 0 24px 26px; }
-.main.empty .dock { margin-bottom: auto; padding-bottom: 6vh; }
+.main.empty .hero { min-height: 0; padding: 0 24px 24px; }
+.main.empty .dock { margin-bottom: auto; padding-bottom: 6vh; will-change: transform; }
+.main.empty .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 42%, var(--border-strong)); }
 .main.empty .dock::before, .main.empty .dock-hint, .main.empty .jump { display: none; }
 .main:not(.empty) .suggest-slot { display: none; }
 .suggest-slot .suggest { margin: 18px auto 0; }
@@ -527,6 +558,7 @@ svg { flex: none; }
   position: relative;
 }
 .composer:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-lg); }
+.composer.fresh-pulse { animation: composer-pulse .38s var(--ease) both; }
 .composer textarea {
   display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent;
   padding: 16px 18px 6px; font-size: 15.5px; line-height: 1.5;
@@ -835,9 +867,15 @@ svg { flex: none; }
    =================================================================== */
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fade-up { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes hero-mark { from { opacity: 0; transform: translateY(6px) scale(.92); } to { opacity: 1; transform: none; } }
+@keyframes suggest-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes composer-pulse {
+  0% { box-shadow: var(--shadow-md), 0 0 0 0 var(--accent-ring); border-color: var(--accent); }
+  45% { box-shadow: var(--shadow-lg), 0 0 0 3.5px var(--accent-ring); border-color: var(--accent); }
+  100% { box-shadow: var(--shadow-lg), 0 0 0 0 transparent; }
+}
 @keyframes pop { from { opacity: 0; transform: translateY(4px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes spin-in { from { opacity: 0; transform: rotate(-120deg) scale(.6); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @keyframes toast { 0% { opacity: 0; transform: translate(-50%, 8px); } 12%, 82% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, 0); } }

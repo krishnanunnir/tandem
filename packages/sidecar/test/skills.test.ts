@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "harness-skills-")));
 process.env.HOME = path.join(base, "home");
+process.env.USERPROFILE = process.env.HOME;
 process.env.PI_CODING_AGENT_DIR = path.join(base, "agent");
 process.env.HARNESS_HOME = path.join(base, "harness");
 process.env.PI_OFFLINE = "1";

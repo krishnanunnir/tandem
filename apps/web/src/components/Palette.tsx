@@ -37,6 +37,7 @@ export default function Palette({ onClose }: { onClose: () => void }) {
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [
       { id: "a:new", group: "Actions", icon: "plus", title: "New session", sub: `${MOD}⇧O`, run: () => newSession() },
+      { id: "a:branch", group: "Actions", icon: "branch", title: "Switch branch or PR…", run: () => ui({ t: "branch" }) },
       { id: "a:open", group: "Actions", icon: "folderPlus", title: "Open folder…", sub: `${MOD}O`, run: () => openFolder() },
       { id: "a:theme", group: "Actions", icon: "moon", title: "Toggle light / dark theme", run: () => toggleTheme() },
       { id: "a:sidebar", group: "Actions", icon: "panel", title: "Toggle sidebar", sub: `${MOD}B`, run: () => ui({ t: "sidebar" }) },

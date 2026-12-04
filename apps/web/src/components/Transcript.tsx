@@ -393,7 +393,7 @@ export function Transcript({ projectId }: { projectId: string }) {
     <div className="scroll-wrap">
       <div className="scroller" ref={scroller} onScroll={onScroll} onClick={onClick}>
         <div className="col" ref={col}>
-          {empty && <Hero state={view.state} />}
+          {empty && <Hero key={`${view.id}:${view.epoch}`} state={view.state} />}
           {itemBlocks.map((b) => (Array.isArray(b) ? <Activity key={"a" + b[0].id} steps={b} /> : <Row key={b.id} it={b} planMode={finalTexts.has(b.id)} />))}
           {view.planBar && !view.busy && <PlanBar />}
           {approvals.map((a) => (

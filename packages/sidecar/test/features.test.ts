@@ -900,3 +900,35 @@ test("git.status caps the list and counts lines for only a few untracked files (
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("git.branches, git.prs and git.checkout list, create, switch and validate branches", async () => {
+  const initial = await call("git.branches");
+  assert.equal(initial.repo, true);
+  assert.ok(initial.current);
+  assert.ok(initial.branches.some((b: any) => b.name === initial.current && b.current));
+
+  const prs = await call("git.prs");
+  assert.deepEqual(prs.prs, []);
+  assert.equal(prs.unavailable, "no_remote");
+
+  // Create and switch to a new branch, then switch back.
+  const created = await call("git.checkout", { branch: "feat/branch-picker-test", create: true });
+  assert.equal(created.branch, "feat/branch-picker-test");
+  assert.equal(created.state.branch, "feat/branch-picker-test");
+  assert.equal((await call("state")).branch, "feat/branch-picker-test");
+
+  const after = await call("git.branches");
+  assert.equal(after.current, "feat/branch-picker-test");
+  assert.ok(after.branches.some((b: any) => b.name === initial.current && !b.current));
+
+  const back = await call("git.checkout", { branch: initial.current });
+  assert.equal(back.branch, initial.current);
+  assert.equal((await call("state")).branch, initial.current);
+
+  // Validation rejects unsafe branch names and invalid PR numbers.
+  await assert.rejects(call("git.checkout", { branch: "--detach" }), /invalid branch/);
+  await assert.rejects(call("git.checkout", { branch: "bad..name" }), /invalid branch/);
+  await assert.rejects(call("git.checkout", { branch: "bad name" }), /invalid branch/);
+  await assert.rejects(call("git.checkout", { pr: 0 }), /invalid PR number/);
+  await assert.rejects(call("git.checkout", { pr: -5 }), /invalid PR number/);
+});

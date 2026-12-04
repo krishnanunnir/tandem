@@ -120,7 +120,20 @@ export function Composer({ view }: { view: ProjectView }) {
         setText(v);
         storage.set(draftKeyRef.current, v);
       },
-      focus: () => q.current?.focus(),
+      focus: () => {
+        const el = q.current;
+        if (!el) return;
+        const already = document.activeElement === el;
+        el.focus({ preventScroll: true });
+        if (!already) {
+          const n = el.value.length;
+          try {
+            el.setSelectionRange(n, n);
+          } catch {
+            /* ignore */
+          }
+        }
+      },
     });
     const onResize = () => setNarrow(innerWidth < 600);
     addEventListener("resize", onResize);

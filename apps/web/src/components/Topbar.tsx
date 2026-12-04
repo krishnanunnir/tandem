@@ -1,13 +1,206 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { act, applyState, newSession, onUi, pcall, renameSession } from "../actions";
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import type { State } from "../types";
 import { toggleTheme, useTheme } from "../theme";
-import { MOD, shortTitle } from "../util";
+import { cx, MOD, shortTitle } from "../util";
 import { Popover } from "./common";
 import { composer } from "./composerApi";
+
+interface BranchInfo {
+  name: string;
+  current: boolean;
+  remote?: boolean;
+  upstream?: string;
+  updated?: number;
+  subject?: string;
+}
+
+interface PrInfo {
+  number: number;
+  title: string;
+  branch: string;
+  base: string;
+  author?: string;
+  isDraft?: boolean;
+  url?: string;
+}
+
+type BranchItem =
+  | { kind: "pr"; key: string; pr: PrInfo }
+  | { kind: "branch"; key: string; branch: BranchInfo }
+  | { kind: "create"; key: string; name: string };
+
+const VALID_NEW_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+
+function BranchPopover({ anchor, currentBranch, onClose }: { anchor: HTMLElement; currentBranch: string; onClose: () => void }) {
+  const [data, setData] = useState<{ current: string; dirty: boolean; branches: BranchInfo[] } | null>(null);
+  const [prs, setPrs] = useState<PrInfo[] | null>(null);
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const listEl = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let off = false;
+    pcall<{ repo: boolean; current: string; dirty: boolean; branches: BranchInfo[] }>("git.branches")
+      .then((r) => !off && setData(r ? { current: r.current, dirty: r.dirty, branches: r.branches ?? [] } : { current: currentBranch, dirty: false, branches: [] }))
+      .catch((e) => !off && (toast(e.message), onClose()));
+    pcall<{ prs: PrInfo[] }>("git.prs")
+      .then((r) => !off && setPrs(Array.isArray(r?.prs) ? r.prs : []))
+      .catch(() => !off && setPrs([]));
+    setTimeout(() => input.current?.focus(), 0);
+    return () => {
+      off = true;
+    };
+  }, [currentBranch]);
+
+  const current = data?.current || currentBranch;
+  const trimmed = q.trim();
+  const needle = trimmed.toLowerCase();
+
+  const items = useMemo<BranchItem[]>(() => {
+    const out: BranchItem[] = [];
+    const prList = (prs ?? []).filter(
+      (p) => !needle || `#${p.number} ${p.title} ${p.branch} ${p.author ?? ""}`.toLowerCase().includes(needle),
+    );
+    for (const pr of prList) out.push({ kind: "pr", key: `pr:${pr.number}`, pr });
+
+    const branches = (data?.branches ?? []).filter((b) => !needle || b.name.toLowerCase().includes(needle) || (b.subject ?? "").toLowerCase().includes(needle));
+    for (const b of branches) out.push({ kind: "branch", key: `br:${b.name}`, branch: b });
+
+    const exact = (data?.branches ?? []).some((b) => b.name === trimmed);
+    if (trimmed && !exact && VALID_NEW_BRANCH.test(trimmed) && !trimmed.includes("..") && !trimmed.endsWith("/") && !trimmed.endsWith(".lock")) {
+      out.push({ kind: "create", key: `new:${trimmed}`, name: trimmed });
+    }
+    return out;
+  }, [prs, data?.branches, needle, trimmed]);
+
+  useEffect(() => {
+    setSel((s) => (items.length ? Math.min(s, items.length - 1) : 0));
+  }, [items.length]);
+
+  useEffect(() => {
+    listEl.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
+
+  const pick = async (item?: BranchItem) => {
+    if (!item || switching) return;
+    if (item.kind === "branch" && item.branch.current) return onClose();
+    setSwitching(item.key);
+    try {
+      const params =
+        item.kind === "pr"
+          ? { pr: item.pr.number }
+          : item.kind === "create"
+            ? { branch: item.name, create: true }
+            : { branch: item.branch.name, remote: !!item.branch.remote };
+      const res = await pcall<{ branch: string; state?: State }>("git.checkout", params);
+      if (res?.state) applyState(res.state);
+      const label =
+        item.kind === "pr"
+          ? `Checked out PR #${item.pr.number} (${res?.branch || item.pr.branch})`
+          : item.kind === "create"
+            ? `Created branch ${res?.branch || item.name}`
+            : `Switched to ${res?.branch || item.branch.name}`;
+      toast(label);
+      onClose();
+    } catch (e: any) {
+      toast(e.message || "Couldn't switch branch");
+      setSwitching(null);
+    }
+  };
+
+  let lastGroup = "";
+  const groupOf = (it: BranchItem) =>
+    it.kind === "pr" ? "Pull requests" : it.kind === "create" ? "New branch" : it.branch.remote ? "Remote branches" : "Branches";
+
+  return (
+    <Popover anchor={anchor} onClose={onClose} width={400} align="right" className="pop-branch">
+      <div className="pop-search">
+        <input
+          ref={input}
+          placeholder="Filter branches, PRs, or create new…"
+          spellCheck={false}
+          value={q}
+          disabled={!!switching}
+          onChange={(e) => (setQ(e.target.value), setSel(0))}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => (items.length ? (s + 1) % items.length : 0)));
+            if (e.key === "ArrowUp") (e.preventDefault(), setSel((s) => (items.length ? (s - 1 + items.length) % items.length : 0)));
+            if (e.key === "Enter") (e.preventDefault(), void pick(items[sel]));
+          }}
+        />
+      </div>
+      {data?.dirty && <div className="pop-warn">Working tree has uncommitted changes</div>}
+      <div className="pop-list" ref={listEl}>
+        {!data && <div className="sb-empty">Loading branches…</div>}
+        {data && prs === null && <div className="pop-h">Pull requests <span>Loading…</span></div>}
+        {data && !items.length && <div className="sb-empty">{trimmed ? `No branch or PR matches “${trimmed}”` : "No branches found"}</div>}
+        {items.map((it, i) => {
+          const g = groupOf(it);
+          const head = g !== lastGroup ? <div className="pop-h" key={"h:" + g}>{g}</div> : null;
+          lastGroup = g;
+          const busyRow = switching === it.key;
+          if (it.kind === "pr") {
+            const cur = it.pr.branch === current;
+            return [
+              head,
+              <button
+                key={it.key}
+                className={cx("pop-i", i === sel && "sel")}
+                disabled={!!switching}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => void pick(it)}
+                title={`#${it.pr.number} ${it.pr.title} (${it.pr.branch} → ${it.pr.base})`}
+              >
+                {cur ? <Icon name="check" className="ck" /> : <Icon name="branch" className="ck muted-ic" />}
+                <span className="pr-num mono">#{it.pr.number}</span>
+                <span className="txt">{it.pr.title || it.pr.branch}</span>
+                <span className="sub mono">{busyRow ? "Switching…" : it.pr.isDraft ? `draft · ${it.pr.branch}` : it.pr.branch}</span>
+              </button>,
+            ];
+          }
+          if (it.kind === "create") {
+            return [
+              head,
+              <button
+                key={it.key}
+                className={cx("pop-i", i === sel && "sel")}
+                disabled={!!switching}
+                onMouseEnter={() => setSel(i)}
+                onClick={() => void pick(it)}
+              >
+                <Icon name="plus" className="ck" />
+                <span className="txt">Create branch <span className="mono">{it.name}</span></span>
+                <span className="sub">{busyRow ? "Creating…" : `from ${current}`}</span>
+              </button>,
+            ];
+          }
+          const b = it.branch;
+          return [
+            head,
+            <button
+              key={it.key}
+              className={cx("pop-i", i === sel && "sel")}
+              disabled={!!switching}
+              onMouseEnter={() => setSel(i)}
+              onClick={() => void pick(it)}
+              title={b.subject ? `${b.name} — ${b.subject}` : b.name}
+            >
+              {b.current ? <Icon name="check" className="ck" /> : <span className="sp" />}
+              <span className="txt mono">{b.name}</span>
+              <span className="sub">{busyRow ? "Switching…" : b.current ? "current" : b.subject ?? ""}</span>
+            </button>,
+          ];
+        })}
+      </div>
+    </Popover>
+  );
+}
 
 function titleOf(v: ProjectView) {
   if (v.state?.name) return v.state.name;
@@ -56,7 +249,9 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
   const st = view.state;
   const [editing, setEditing] = useState(false);
   const [fork, setFork] = useState<HTMLElement | null>(null);
+  const [branchAnchor, setBranchAnchor] = useState<HTMLElement | null>(null);
   const forkBtn = useRef<HTMLButtonElement>(null);
+  const branchBtn = useRef<HTMLButtonElement>(null);
   const { theme } = useTheme();
   const title = titleOf(view);
 
@@ -65,6 +260,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
       onUi((c) => {
         if (c.t === "rename") setEditing(true);
         if (c.t === "rewind" && forkBtn.current) setFork(forkBtn.current);
+        if (c.t === "branch" && branchBtn.current) setBranchAnchor(branchBtn.current);
       }),
     [],
   );
@@ -89,6 +285,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
             onDone={(v) => {
               setEditing(false);
               if (v && v !== (st?.name ?? "")) renameSession(v);
+              requestAnimationFrame(() => composer.focus({ soft: true }));
             }}
           />
         ) : (
@@ -105,8 +302,18 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
             {st.branch && (
               <>
                 <span className="sep" />
-                <Icon name="branch" />
-                <span className="mono">{st.branch}</span>
+                <button
+                  ref={branchBtn}
+                  className={cx("chip-branch", !!branchAnchor && "on")}
+                  title="Switch branch or PR"
+                  aria-label={`Branch ${st.branch} · switch branch or PR`}
+                  aria-expanded={!!branchAnchor}
+                  onClick={(e) => setBranchAnchor((a) => (a ? null : e.currentTarget))}
+                >
+                  <Icon name="branch" />
+                  <span className="mono">{st.branch}</span>
+                  <Icon name="chevdown" className="chip-chev" />
+                </button>
               </>
             )}
           </span>
@@ -122,6 +329,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
         </button>
       </div>
       {fork && <RewindPopover anchor={fork} onClose={() => setFork(null)} />}
+      {branchAnchor && st?.branch && <BranchPopover anchor={branchAnchor} currentBranch={st.branch} onClose={() => setBranchAnchor(null)} />}
     </header>
   );
 }

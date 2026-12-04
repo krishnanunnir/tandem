@@ -52,10 +52,10 @@ export default function Changes({ view }: { view: ProjectView }) {
     setMsg("");
   }, [view.id]);
 
-  // Refresh when the project changes or a turn settles.
+  // Refresh when the project, branch, or turn state changes.
   useEffect(() => {
     load();
-  }, [load, view.busy, view.sessionsVersion]);
+  }, [load, view.busy, view.sessionsVersion, view.state?.branch]);
 
   useEffect(() => {
     if (!sel) return setPatch(null);

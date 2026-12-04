@@ -320,7 +320,7 @@ export class Host {
     }
   }
 
-  private async refreshBranch(emitIfChanged = false) {
+  async refreshBranch(emitIfChanged = false) {
     const next = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]) || (await git(this.cwd, ["rev-parse", "--short", "HEAD"]));
     if (next !== this.branch) {
       this.branch = next;

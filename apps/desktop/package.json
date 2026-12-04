@@ -1,6 +1,6 @@
 {
   "name": "@harness/desktop",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "description": "Tandem desktop shell: Electron main + preload around the bundled pi sidecar",
   "license": "MIT",
@@ -82,6 +82,7 @@
     },
     "linux": {
       "category": "Development",
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "target": [
         "AppImage",
         "deb"

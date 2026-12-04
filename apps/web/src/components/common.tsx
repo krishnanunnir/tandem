@@ -6,6 +6,7 @@ import { Icon } from "../icons";
 import { useApp } from "../store";
 import { copyText, cx } from "../util";
 import { markdown } from "../markdown";
+import { composer } from "./composerApi";
 
 /** Count of open layers (popovers / modals) so global keys can stand back. */
 export const layers = { popovers: 0, modals: 0 };
@@ -65,6 +66,7 @@ export function Popover({
       clearTimeout(id);
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
+      if (layers.popovers === 0 && layers.modals === 0) requestAnimationFrame(() => composer.focus({ soft: true }));
     };
   }, [anchor, onClose]);
   return createPortal(
@@ -94,6 +96,7 @@ export function Modal({ onClose, children, className, label }: { onClose: () => 
     return () => {
       layers.modals--;
       document.removeEventListener("keydown", onKey, true);
+      if (layers.modals === 0 && layers.popovers === 0) requestAnimationFrame(() => composer.focus({ soft: true }));
     };
   }, []);
   return createPortal(

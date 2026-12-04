@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { newSession, onUi, stop, ui } from "../actions";
 import { OrchestrateModal } from "./Orchestrate";
 import { app, useApp, useProjectMeta } from "../store";
@@ -73,10 +73,17 @@ export function App() {
     [toggleSidebar, setPanelState],
   );
 
-  // Close the sidebar after picking a session/project on phones.
+  // Close the sidebar after picking a session/project on phones, and focus the composer on desktop.
   useEffect(() => {
-    if (isMobile()) setCollapsed(true);
-  }, [view.state?.sessionFile, activeId]);
+    if (isMobile()) {
+      setCollapsed(true);
+      return;
+    }
+    if (ready && view.loaded && activeId) {
+      const id = requestAnimationFrame(() => composer.focus({ soft: true }));
+      return () => cancelAnimationFrame(id);
+    }
+  }, [ready, view.loaded, view.state?.sessionFile, activeId]);
 
   useEffect(
     () =>
@@ -105,6 +112,10 @@ export function App() {
           e.preventDefault();
           return stop();
         }
+        if (!composer.isFocused()) {
+          const a = document.activeElement;
+          if (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) composer.focus({ soft: true });
+        }
       }
       if ((mod && e.shiftKey && k === "o") || (mod && !e.shiftKey && k === "n")) return e.preventDefault(), newSession();
       if (mod && !e.shiftKey && k === "o") return e.preventDefault(), void openFolder();
@@ -118,6 +129,15 @@ export function App() {
           e.preventDefault();
           composer.focus();
         }
+        return;
+      }
+      // Type-to-focus: printable keystrokes anywhere outside an input/approval land straight in the composer.
+      if (!mod && !e.altKey && e.key.length === 1 && e.key !== " ") {
+        const a = document.activeElement as HTMLElement | null;
+        if (!a || (!/INPUT|TEXTAREA|SELECT/.test(a.tagName) && !a.isContentEditable)) {
+          const v = app.active?.getSnapshot();
+          if (!v?.approvals.length) composer.focus();
+        }
       }
     };
     document.addEventListener("keydown", onKey);
@@ -126,6 +146,29 @@ export function App() {
 
   const empty = view.loaded && !view.hasItems && !view.busy;
   const close = () => setModal(null);
+
+  // Smoothly FLIP-glide the composer dock between bottom chat position and centered new-session stage.
+  const dockRef = useRef<HTMLDivElement>(null);
+  const dockGeom = useRef<{ empty: boolean; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el || !activeId) {
+      dockGeom.current = null;
+      return;
+    }
+    const nextTop = el.getBoundingClientRect().top;
+    const prev = dockGeom.current;
+    dockGeom.current = { empty, top: nextTop };
+    if (!prev || prev.empty === empty) return;
+    if (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dy = prev.top - nextTop;
+    if (Math.abs(dy) < 4 || typeof el.animate !== "function") return;
+    el.getAnimations?.().forEach((a) => a.cancel());
+    el.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], {
+      duration: 280,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    });
+  }, [empty, activeId]);
 
   return (
     <>
@@ -160,10 +203,10 @@ export function App() {
             <Transcript projectId={view.id} />
           )}
           {activeId && (
-            <div className="dock">
+            <div className="dock" ref={dockRef}>
               <div className="dock-inner">
                 <Composer view={view} />
-                {empty && !!view.state?.model && <Suggestions />}
+                {empty && !!view.state?.model && <Suggestions key={`${view.id}:${view.epoch}`} />}
               </div>
             </div>
           )}

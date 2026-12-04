@@ -15,9 +15,9 @@ import type { Host } from "../host.ts";
 
 const host = (p: Params, app: App): Promise<Host> => app.host(typeof p.projectId === "string" ? p.projectId : undefined);
 
-export function run(cwd: string, cmd: string, args: string[], input?: string): Promise<{ code: number; out: string; err: string }> {
+export function run(cwd: string, cmd: string, args: string[], input?: string, timeout = 20_000): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd, timeout: 20_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } }, (err: any, out, errOut) => {
+    const child = execFile(cmd, args, { cwd, timeout, maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" } }, (err: any, out, errOut) => {
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, out: String(out), err: String(errOut) });
     });
     if (input !== undefined) child.stdin?.end(input);
@@ -127,8 +127,154 @@ const UNTRACKED_COUNTED = 200;
 
 export const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__", ".next", "dist", "build", "target", ".cache"]);
 
+export interface BranchInfo {
+  name: string;
+  current: boolean;
+  remote?: boolean;
+  upstream?: string;
+  updated?: number;
+  subject?: string;
+}
+
+export interface PrInfo {
+  number: number;
+  title: string;
+  branch: string;
+  base: string;
+  author?: string;
+  isDraft?: boolean;
+  url?: string;
+}
+
+export async function gitBranches(cwd: string): Promise<{ repo: boolean; current: string; dirty: boolean; branches: BranchInfo[] }> {
+  const [isRepo, refs, dirtyOut] = await Promise.all([
+    run(cwd, "git", ["rev-parse", "--is-inside-work-tree"]),
+    run(cwd, "git", [
+      "for-each-ref",
+      "--sort=-committerdate",
+      "--format=%(refname:short)\t%(HEAD)\t%(refname)\t%(upstream:short)\t%(committerdate:unix)\t%(contents:subject)",
+      "refs/heads",
+      "refs/remotes",
+    ]),
+    run(cwd, "git", ["status", "--porcelain", "--untracked-files=no"]),
+  ]);
+  if (isRepo.out.trim() !== "true") return { repo: false, current: "", dirty: false, branches: [] };
+  const local: BranchInfo[] = [];
+  const localNames = new Set<string>();
+  const remotes: BranchInfo[] = [];
+  let current = "";
+  for (const line of refs.out.split("\n")) {
+    if (!line) continue;
+    const [name, head, fullRef, upstream, ts, ...subj] = line.split("\t");
+    if (!name || !fullRef) continue;
+    const isRemote = fullRef.startsWith("refs/remotes/");
+    if (isRemote && (name.endsWith("/HEAD") || !name.includes("/"))) continue;
+    const isCurrent = head === "*";
+    if (isCurrent) current = name;
+    const info: BranchInfo = {
+      name,
+      current: isCurrent,
+      ...(isRemote ? { remote: true } : {}),
+      ...(upstream ? { upstream } : {}),
+      ...(ts && Number(ts) > 0 ? { updated: Number(ts) * 1000 } : {}),
+      ...(subj.length ? { subject: subj.join("\t").slice(0, 120) } : {}),
+    };
+    if (isRemote) remotes.push(info);
+    else {
+      localNames.add(name);
+      local.push(info);
+    }
+  }
+  if (!current) current = (await run(cwd, "git", ["rev-parse", "--short", "HEAD"])).out.trim();
+  const dedupedRemotes = remotes.filter((r) => {
+    const slash = r.name.indexOf("/");
+    const short = slash > 0 ? r.name.slice(slash + 1) : r.name;
+    return !localNames.has(short);
+  });
+  return { repo: true, current, dirty: dirtyOut.out.trim().length > 0, branches: [...local, ...dedupedRemotes] };
+}
+
+export async function gitPrs(cwd: string): Promise<{ prs: PrInfo[]; unavailable?: string }> {
+  const remotes = await run(cwd, "git", ["remote"]);
+  if (remotes.code !== 0 || !remotes.out.trim()) return { prs: [], unavailable: "no_remote" };
+  const r = await run(
+    cwd,
+    "gh",
+    ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,headRefName,baseRefName,author,isDraft,url"],
+    undefined,
+    6_000,
+  );
+  if (r.code !== 0) {
+    const msg = (r.err || r.out).trim();
+    return { prs: [], unavailable: /not found|ENOENT/i.test(msg) ? "gh_missing" : msg.slice(0, 160) || "gh_failed" };
+  }
+  try {
+    const raw = JSON.parse(r.out);
+    if (!Array.isArray(raw)) return { prs: [] };
+    const prs: PrInfo[] = raw
+      .filter((p) => p && typeof p.number === "number" && typeof p.headRefName === "string")
+      .map((p) => ({
+        number: p.number,
+        title: String(p.title ?? "").slice(0, 140),
+        branch: String(p.headRefName),
+        base: String(p.baseRefName ?? ""),
+        author: typeof p.author?.login === "string" ? p.author.login : "",
+        isDraft: !!p.isDraft,
+        url: typeof p.url === "string" ? p.url : "",
+      }));
+    return { prs };
+  } catch {
+    return { prs: [], unavailable: "parse_error" };
+  }
+}
+
+async function assertValidBranch(cwd: string, name: string) {
+  if (!name || name.length > 200 || name.startsWith("-") || /[\s~^:?*[\\\x00-\x1f]/.test(name) || name.includes("..")) {
+    throw new ApiError("bad_request", "invalid branch name");
+  }
+  const check = await run(cwd, "git", ["check-ref-format", "--branch", name]);
+  if (check.code !== 0) throw new ApiError("bad_request", `invalid branch name: ${name}`);
+}
+
 export function registerWorkspace() {
   registerMethod("git.status", async (p, app) => gitStatus((await host(p, app)).cwd));
+  registerMethod("git.branches", async (p, app) => gitBranches((await host(p, app)).cwd));
+  registerMethod("git.prs", async (p, app) => gitPrs((await host(p, app)).cwd));
+  registerMethod("git.checkout", async (p, app) => {
+    const h = await host(p, app);
+    if (p.pr !== undefined && p.pr !== null) {
+      const pr = Number(p.pr);
+      if (!Number.isInteger(pr) || pr <= 0) throw new ApiError("bad_request", "invalid PR number");
+      const r = await run(h.cwd, "gh", ["pr", "checkout", String(pr)], undefined, 25_000);
+      if (r.code !== 0) {
+        const msg = (r.err || r.out).trim();
+        if (/not found|ENOENT/i.test(msg)) {
+          // Fallback without gh CLI: fetch the PR ref directly from origin.
+          await git(h.cwd, ["fetch", "origin", `pull/${pr}/head:pr-${pr}`]);
+          await git(h.cwd, ["checkout", `pr-${pr}`]);
+        } else {
+          throw new ApiError("git", msg || `gh pr checkout #${pr} failed`);
+        }
+      }
+    } else {
+      const branch = typeof p.branch === "string" ? p.branch.trim() : "";
+      if (p.remote) {
+        if (!branch || branch.startsWith("-") || !branch.includes("/") || /[\s~^:?*[\\\x00-\x1f]/.test(branch) || branch.includes("..")) {
+          throw new ApiError("bad_request", "invalid remote branch");
+        }
+        const short = branch.slice(branch.indexOf("/") + 1);
+        await assertValidBranch(h.cwd, short);
+        const hasLocal = (await run(h.cwd, "git", ["show-ref", "--verify", "--quiet", `refs/heads/${short}`])).code === 0;
+        await git(h.cwd, hasLocal ? ["checkout", short] : ["checkout", "--track", branch]);
+      } else {
+        await assertValidBranch(h.cwd, branch);
+        await git(h.cwd, p.create ? ["checkout", "-b", branch] : ["checkout", branch]);
+      }
+    }
+    await h.refreshBranch(true);
+    const state = h.state();
+    return { branch: state.branch, state };
+  });
   registerMethod("git.diff", async (p, app) => {
     const h = await host(p, app);
     const file = path.relative(h.guard.root, inside(h, p.path));

@@ -12,6 +12,7 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -39,6 +40,12 @@ const proj = path.join(tmp, "my-project");
 fs.mkdirSync(home);
 fs.mkdirSync(proj);
 fs.writeFileSync(path.join(proj, "README.md"), "# my project\n\nTODO: write docs\n");
+execFileSync("git", ["init", "-q", "-b", "main"], { cwd: proj });
+execFileSync("git", ["config", "user.email", "test@tandem.dev"], { cwd: proj });
+execFileSync("git", ["config", "user.name", "Tandem Test"], { cwd: proj });
+execFileSync("git", ["add", "README.md"], { cwd: proj });
+execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: proj });
+execFileSync("git", ["branch", "feat/pr-demo"], { cwd: proj });
 
 // Playwright's Electron attach occasionally hangs with recent Electron (the app itself is up:
 // the sidecar reports ready); retry the launch with a fresh profile.
@@ -228,7 +235,39 @@ try {
   // Verify the renderer actually wired onMenu and opened the Command Palette modal.
   await win.waitForSelector('.modal input[placeholder*="Search"], .palette', { timeout: 5000 });
   await win.keyboard.press("Escape");
+  await win.waitForFunction(() => document.activeElement?.matches(".composer textarea"), null, { timeout: 3000 });
   step("menu ok");
+
+  // Focus ergonomics: clicking a session auto-focuses the composer; type-to-focus works when blurred.
+  await win.click(".sb-item.primary");
+  await win.waitForSelector(".hero", { timeout: 5000 });
+  await win.waitForFunction(() => document.activeElement?.matches(".composer textarea"), null, { timeout: 3000 });
+  await win.evaluate(() => document.querySelector(".composer textarea")?.blur());
+  await win.click(".sb-session");
+  await win.waitForSelector(".msg-user", { timeout: 5000 });
+  await win.waitForFunction(() => document.activeElement?.matches(".composer textarea"), null, { timeout: 3000 });
+  await win.evaluate(() => document.querySelector(".composer textarea")?.blur());
+  await win.keyboard.type("x");
+  const typed = await win.evaluate(() => ({
+    focused: document.activeElement?.matches(".composer textarea"),
+    val: document.querySelector(".composer textarea")?.value,
+  }));
+  assert.equal(typed.focused, true, "type-to-focus should focus composer");
+  assert.equal(typed.val, "x", "type-to-focus should insert keystroke into composer");
+  await win.keyboard.press("Backspace");
+  step("focus ok");
+
+  // Branch / PR picker: clicking branch name opens popover, switches branch, updates Topbar, re-focuses composer.
+  await win.waitForSelector(".chip-branch", { timeout: 5000 });
+  assert.equal((await win.textContent(".chip-branch .mono"))?.trim(), "main");
+  await win.click(".chip-branch");
+  await win.waitForSelector(".pop-branch", { timeout: 5000 });
+  await win.waitForSelector(".pop-branch .pop-i", { timeout: 5000 });
+  await win.fill(".pop-branch .pop-search input", "feat/pr-demo");
+  await win.keyboard.press("Enter");
+  await win.waitForFunction(() => document.querySelector(".chip-branch .mono")?.textContent?.trim() === "feat/pr-demo", null, { timeout: 5000 });
+  await win.waitForFunction(() => document.activeElement?.matches(".composer textarea"), null, { timeout: 3000 });
+  step("branch picker ok");
 
   const shot = process.env.E2E_SCREENSHOT || path.join(tmp, "window.png");
   await win.screenshot({ path: shot });

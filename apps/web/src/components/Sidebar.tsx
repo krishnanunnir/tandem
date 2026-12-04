@@ -7,6 +7,7 @@ import type { Project, Section, SessionInfo } from "../types";
 import { call, desktop } from "../transport";
 import { cx, dayBucket, MOD, shortAgo, shortTitle, storage } from "../util";
 import { askText, Popover } from "./common";
+import { composer } from "./composerApi";
 import { TitleInput } from "./Topbar";
 import { newSection, SectionHeader, SESSION_MIME, sessionDrag, Zone } from "./SidebarSections";
 
@@ -63,7 +64,14 @@ function ProjectRow({ p, active, status }: { p: Project; active: boolean; status
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   return (
     <div className={cx("proj", active && "active")} onContextMenu={rowMenu(setMenu)}>
-      <button className="proj-main" onClick={() => app.activate(p.id)} title={p.path}>
+      <button
+        className="proj-main"
+        onClick={() => {
+          app.activate(p.id);
+          requestAnimationFrame(() => composer.focus({ soft: true }));
+        }}
+        title={p.path}
+      >
         <span className="proj-ic">{p.name.slice(0, 1).toUpperCase()}</span>
         <span className="proj-name">{p.name}</span>
         {p.pinned && <Icon name="pin" className="pin-ic" />}
@@ -129,6 +137,7 @@ const SessionRow = memo(function SessionRow({ s, liveName, active, busy, approva
           onDone={(v) => {
             setEditing(false);
             if (v && v !== (liveName || s.name || "")) renameSession(v, active ? undefined : s.path);
+            requestAnimationFrame(() => composer.focus({ soft: true }));
           }}
         />
       ) : (
@@ -424,7 +433,21 @@ function Sessions({ pid, view }: { pid: string; view: ProjectView }) {
     <>
       <div className="sb-search">
         <Icon name="search" />
-        <input value={query} onChange={(e) => (setQuery(e.target.value), setLimit(PAGE))} placeholder="Search sessions" autoComplete="off" spellCheck={false} aria-label="Search sessions" />
+        <input
+          value={query}
+          onChange={(e) => (setQuery(e.target.value), setLimit(PAGE))}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              if (query) (setQuery(""), setLimit(PAGE));
+              else (e.currentTarget.blur(), composer.focus());
+            }
+          }}
+          placeholder="Search sessions"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="Search sessions"
+        />
         {query && (
           <button className="clear" onClick={() => (setQuery(""), setLimit(PAGE))} aria-label="Clear search">
             <Icon name="x" />

@@ -128,9 +128,10 @@ export function newSession(): Promise<void> {
   const cur = app.active;
   if (!cur) return Promise.resolve();
   const snap = cur.getSnapshot();
-  // Already on an empty, idle session: focus the composer right away with zero RPC or flicker.
+  // Already on an empty, idle session: focus and pulse the composer right away with zero RPC.
   if (snap.loaded && !snap.hasItems && !snap.busy && !snap.approvals.length) {
     composer.focus();
+    composer.pulse();
     return Promise.resolve();
   }
   let done = false;
@@ -143,7 +144,7 @@ export function newSession(): Promise<void> {
         if (prevId && app.v.children.length >= 8) await call("children.stop", { id: prevId }).catch(() => {});
         const ok = await openSide();
         if (ok && prevId && app.child(prevId)) call("children.stop", { id: prevId }).catch(() => {});
-        requestAnimationFrame(() => composer.focus());
+        requestAnimationFrame(() => (composer.focus(), composer.pulse()));
         return;
       }
       await leaveChild();
@@ -152,16 +153,17 @@ export function newSession(): Promise<void> {
       const pv = ps.getSnapshot();
       if (pv.busy) {
         await openSide();
-        requestAnimationFrame(() => composer.focus());
+        requestAnimationFrame(() => (composer.focus(), composer.pulse()));
         return;
       }
       if (pv.loaded && !pv.hasItems && !pv.approvals.length) {
         composer.focus();
+        composer.pulse();
         return;
       }
       const st = await act<State>("session.new");
       if (st) applyState(st);
-      requestAnimationFrame(() => composer.focus());
+      requestAnimationFrame(() => (composer.focus(), composer.pulse()));
     } finally {
       done = true;
       newSessionInflight = null;
@@ -175,15 +177,29 @@ export function newSession(): Promise<void> {
 export async function openSession(path: string): Promise<boolean> {
   // A live child session opens in its own view; its file must not be loaded into the parent too.
   const live = app.v.children.find((c) => c.sessionFile === path);
-  if (live) return app.activate(live.id).then(() => true);
+  if (live) {
+    await app.activate(live.id);
+    requestAnimationFrame(() => composer.focus({ soft: true }));
+    return true;
+  }
   await leaveChild();
   const ps = app.active;
   if (!ps) return false;
   const v = ps.getSnapshot();
-  if (path === v.state?.sessionFile) return false;
-  if (v.busy) return openSide(path);
+  if (path === v.state?.sessionFile) {
+    requestAnimationFrame(() => composer.focus({ soft: true }));
+    return false;
+  }
+  if (v.busy) {
+    const ok = await openSide(path);
+    if (ok) requestAnimationFrame(() => composer.focus({ soft: true }));
+    return ok;
+  }
   const st = await act<State>("session.open", { path });
-  if (st) applyState(st);
+  if (st) {
+    applyState(st);
+    requestAnimationFrame(() => composer.focus({ soft: true }));
+  }
   return !!st;
 }
 
@@ -234,6 +250,7 @@ type UiCmd =
   | { t: "orchestrate" }
   | { t: "text"; title: string; text: string }
   | { t: "model" }
+  | { t: "branch" }
   | { t: "rewind" }
   | { t: "rename" }
   | { t: "workpanel"; tab?: string }
