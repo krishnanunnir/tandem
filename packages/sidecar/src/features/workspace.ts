@@ -38,13 +38,23 @@ function inside(h: Host, rel: unknown): string {
   return abs;
 }
 
-const IMAGE_MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
+export const IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
 
-/** An image the agent referenced in its reply, as a data URL. Outside the project only where the agent's own tools may read. */
-function readImage(h: Host, rel: unknown) {
+/** An image the agent referenced or read, as a data URL. Outside the project only where the agent was allowed to read. */
+export function readImage(h: Host, rel: unknown) {
   if (typeof rel !== "string" || !rel || rel.length > 4096) throw new ApiError("bad_request", "path required");
   const abs = realResolve(h.cwd, rel);
-  if (!isInside(h.guard.root, abs) && !h.guard.allowsOutside(abs)) throw new ApiError("forbidden", "path is outside the project");
+  if (!isInside(h.guard.root, abs) && !h.guard.allowsOutside(abs) && !h.readImagePaths.has(abs)) {
+    throw new ApiError("forbidden", "path is outside the project");
+  }
   const mime = IMAGE_MIME[path.extname(abs).slice(1).toLowerCase()];
   if (!mime) throw new ApiError("bad_request", "not an image");
   const st = fs.statSync(abs);

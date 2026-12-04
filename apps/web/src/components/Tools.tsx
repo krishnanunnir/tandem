@@ -5,12 +5,13 @@ import type { DiffLine } from "../diff";
 import type { ToolView } from "../store";
 import { app, useApp } from "../store";
 import { openSession } from "../actions";
-import { bashExit } from "../steps";
+import { bashExit, readImagePath } from "../steps";
 export { activitySummary, bashExit } from "../steps";
 import { cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
 import { StatusGlyph, StatusPill } from "./Status";
 import type { StatusTone } from "./Status";
+import { ReadImagePreview } from "./ViewedImages";
 
 function toolTone(state: ToolView["state"]): StatusTone {
   if (state === "running") return "running";
@@ -20,7 +21,7 @@ function toolTone(state: ToolView["state"]): StatusTone {
   return "idle";
 }
 
-export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session",
+export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session", html_render: "Render",
   // Names in transcripts from before the Claude Code tool names.
   subagent: "Agent", session_start: "New session", session_send: "Message session", session_status: "Session status", session_stop: "Stop session" };
 const childTitle = (id: unknown) => app.v.children.find((c) => c.id === id)?.title ?? String(id ?? "");
@@ -33,6 +34,7 @@ export function toolSummary(name: string, a: any = {}) {
   if (name === "find") return (a.pattern || "") + (a.path && a.path !== "." ? ` in ${a.path}` : "");
   if (name === "read") return (a.path || "") + (a.offset || a.limit ? ` · lines ${a.offset || 1}–${a.limit ? (a.offset || 1) + a.limit - 1 : "end"}` : "");
   if (name === "ls") return a.path || ".";
+  if (name === "html_render") return a.title || "HTML visual";
   if (name === "start_session" || name === "session_start") return a.title || "";
   if (name === "SendMessage") return `${childTitle(a.to)}: ${a.summary || a.message || ""}`;
   if (name === "TaskStop") return String(a.task_id || "");
@@ -51,6 +53,8 @@ export function bashOutput(text?: string | null) {
 }
 function outputSummary(t: ToolView) {
   if (t.isError || t.text == null) return "";
+  if (readImagePath(t)) return "image";
+  if (t.name === "html_render") return "";
   const text = t.text;
   const lines = text ? text.split("\n").filter(Boolean).length : 0;
   if (t.name === "read") return `${lines} lines`;
@@ -125,11 +129,12 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
   const label = TOOL_LABEL[t.name] || t.name;
   const exit = t.name === "bash" ? bashExit(t.text) : null;
   const summary = toolSummary(t.name, t.args);
+  const imgPath = readImagePath(t);
   const out = t.name === "bash" ? bashOutput(t.text ?? t.partial) : t.text ?? t.partial;
   const hasOut = !!out;
   // With a description as the title, the command itself shows when the row is opened.
   const cmd = t.name === "bash" && t.args?.description && t.args?.command ? String(t.args.command) : "";
-  const hasBody = !!(diff || hasOut || cmd);
+  const hasBody = !!(diff || hasOut || cmd || imgPath);
   const tone = toolTone(t.state);
   const meta: React.ReactNode[] = [];
   if (t.state === "waiting") meta.push(<StatusPill key="w" tone="warn" icon="dot">Needs approval</StatusPill>);
@@ -178,7 +183,8 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
               <DiffView lines={diff.lines} numbers={diff.lines.some((l) => l.n != null)} />
             </div>
           )}
-          {open && hasOut && !(diff && !t.isError) && (
+          {open && imgPath && <ReadImagePreview path={imgPath} />}
+          {open && hasOut && !(diff && !t.isError) && !imgPath && (
             <div className={cx("tool-out", t.isError && "err")}>
               <div className="lbl">
                 <span>{t.name === "bash" && exit != null ? `exit ${exit}` : t.state === "running" ? "live output" : "output"}</span>

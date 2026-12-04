@@ -29,7 +29,7 @@ import type { IpcMainInvokeEvent, MenuItemConstructorOptions, Rectangle } from "
 import { checkNow, getChannel, installUpdate, setChannel, startUpdater } from "./updater";
 import { SidecarClient, SidecarError } from "./sidecar-client";
 import type { SidecarStatus, WireEvent } from "./sidecar-client";
-import { contentSecurityPolicy, renderIndex, resolveStatic } from "./static-files";
+import { contentSecurityPolicy, htmlRenderCsp, renderIndex, resolveStatic } from "./static-files";
 
 const ORIGIN = "app://harness";
 const isMac = process.platform === "darwin";
@@ -357,6 +357,23 @@ function registerProtocol() {
   protocol.handle("app", async (req) => {
     const url = new URL(req.url);
     if (url.host !== "harness" || (req.method !== "GET" && req.method !== "HEAD")) return new Response("forbidden", { status: 403 });
+    if (url.pathname.startsWith("/api/html-render/")) {
+      const id = decodeURIComponent(url.pathname.slice("/api/html-render/".length));
+      try {
+        const res = (await callSidecar("htmlRender.read", { id })) as { html: string };
+        return new Response(req.method === "HEAD" ? null : res.html, {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": htmlRenderCsp(),
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+          },
+        });
+      } catch {
+        return new Response("not found", { status: 404, headers: headers("text/plain; charset=utf-8") });
+      }
+    }
     const r = resolveStatic(root, url.pathname);
     if (r.kind === "forbidden") return new Response("forbidden", { status: 403 });
     if (r.kind === "not_found") return new Response("not found", { status: 404, headers: headers("text/plain; charset=utf-8") });

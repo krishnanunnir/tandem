@@ -24,7 +24,7 @@ import { realpath, writeFileAtomic } from "./fsutil.ts";
 export type Mode = "ask" | "acceptEdits" | "plan" | "bypass";
 export const MODES: Mode[] = ["ask", "acceptEdits", "plan", "bypass"];
 
-export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "Skill"]);
+export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "Skill", "html_render"]);
 /** Like Claude Code: delegating never asks, since each agent's own tool calls go through this guard. Starting a session still asks. */
 // start_session decides itself: an offer always asks the user (in every mode), user_asked starts at once.
 export const DELEGATION_TOOLS = new Set(["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"]);

@@ -21,7 +21,7 @@ import {
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
-import { Guard, PLAN_PROMPT } from "./guard.ts";
+import { Guard, PLAN_PROMPT, realResolve } from "./guard.ts";
 import type { Policy } from "./guard.ts";
 import type { ApprovalRequest, Decision, Mode } from "./guard.ts";
 import type { Store } from "./store.ts";
@@ -261,6 +261,9 @@ export class Host {
   readonly id: string;
   readonly agentDir: string;
   readonly guard: Guard;
+  /** Resolved image file paths successfully opened via `read` in this session (lets the UI preview approved outside-project images). */
+  readonly readImagePaths = new Set<string>();
+  private toolArgs = new Map<string, any>();
   runtime!: AgentSessionRuntime;
   /** Rust host core for this project (policy, sandboxed file/shell ops, audit), if available. */
   core?: HostCore;
@@ -493,6 +496,7 @@ export class Host {
         break;
       }
       case "tool_execution_start":
+        this.toolArgs.set(ev.toolCallId, ev.args ?? {});
         this.emit({ t: "tool_start", id: ev.toolCallId, name: ev.toolName, args: ev.args ?? {}, parent: ev.parentToolCallId });
         break;
       case "tool_execution_update": {
@@ -500,7 +504,10 @@ export class Host {
         if (text) this.emit({ t: "tool_update", id: ev.toolCallId, text: text.length > 8000 ? "…" + text.slice(-8000) : text });
         break;
       }
-      case "tool_execution_end":
+      case "tool_execution_end": {
+        const args = this.toolArgs.get(ev.toolCallId);
+        this.toolArgs.delete(ev.toolCallId);
+        if (!ev.isError && ev.toolName === "read") this.recordReadImage(args?.path ?? args?.file_path ?? args?.file);
         this.fileList = null; // the tool may have added or removed files
         if (ev.toolName === "bash") void this.refreshBranch(true);
         this.emit({
@@ -513,6 +520,7 @@ export class Host {
           ms: ev.durationMs,
         });
         break;
+      }
       case "queue_update":
         this.emit({ t: "queue", steering: [...ev.steering], followUp: [...ev.followUp] });
         break;
@@ -584,7 +592,29 @@ export class Host {
     };
   }
 
+  private recordReadImage(p: unknown) {
+    if (typeof p !== "string" || !p || !/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(p)) return;
+    try {
+      this.readImagePaths.add(realResolve(this.cwd, p));
+    } catch {
+      /* ignore invalid path */
+    }
+  }
+
   snapshot() {
+    this.readImagePaths.clear();
+    const failedTools = new Set<string>();
+    for (const m of this.session.messages as any[]) {
+      if (m?.role === "toolResult" && m.isError && m.toolCallId) failedTools.add(m.toolCallId);
+    }
+    for (const m of this.session.messages as any[]) {
+      if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+      for (const b of m.content) {
+        if (b?.type === "toolCall" && b.name === "read" && !failedTools.has(b.id)) {
+          this.recordReadImage(b.arguments?.path ?? b.arguments?.file_path ?? b.arguments?.file);
+        }
+      }
+    }
     const messages = this.session.messages.map(wireMessage).filter(Boolean);
     return { state: this.state(), messages, approvals: this.guard.pendingRequests().map((r) => ({ ...r })) };
   }
@@ -989,6 +1019,11 @@ export class Host {
     return { sessions, more };
   }
 
+  refreshTrustResources() {
+    this.trustResources = projectResources(this.cwd);
+    this.trustNeeded = this.trustResources.length > 0;
+  }
+
   async setTrust(trusted: boolean) {
     const file = path.join(HARNESS_DIR, "trust.json");
     const list = new Set(this.savedTrust());
@@ -996,8 +1031,8 @@ export class Host {
     else list.delete(this.guard.root);
     writeFileAtomic(file, JSON.stringify({ trusted: [...list].sort() }, null, 2), 0o600);
     this.trusted = trusted;
-    this.trustResources = projectResources(this.cwd);
-    this.trustNeeded = this.trustResources.length > 0;
+    this.refreshTrustResources();
+    (this.session as any).settingsManager?.setProjectTrusted?.(trusted);
     await this.session.reload?.();
     this.emit({ t: "state", state: this.state() });
   }

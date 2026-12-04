@@ -58,6 +58,12 @@ const bridge: HarnessBridge | undefined = typeof window !== "undefined" ? window
 export const desktop: DesktopBridge | undefined = bridge?.desktop;
 export const onDesktopMenu = (cb: (action: string) => void): (() => void) => bridge?.onMenu?.(cb) ?? (() => {});
 
+/** URL for an inline sandboxed HTML render (served with its own isolated CSP). */
+export function htmlRenderUrl(id: string): string {
+  const base = `/api/html-render/${encodeURIComponent(id)}`;
+  return bridge ? base : `${base}?token=${encodeURIComponent(token)}`;
+}
+
 export async function call<T = any>(method: string, params: object = {}): Promise<T> {
   try {
     if (bridge) return (await bridge.call(method, params)) as T;

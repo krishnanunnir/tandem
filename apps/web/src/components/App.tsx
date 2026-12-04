@@ -11,6 +11,7 @@ import { Transcript } from "./Transcript";
 import { Composer } from "./Composer";
 import { Suggestions } from "./Hero";
 import { TextModal, Toasts, layers } from "./common";
+import { LightboxHost } from "./Lightbox";
 import { composer } from "./composerApi";
 import { StatusDot } from "./Status";
 
@@ -234,6 +235,7 @@ export function App() {
       {modal?.t === "orchestrate" && <OrchestrateModal onClose={close} />}
       {modal?.t === "text" && <TextModal title={modal.title} text={modal.text} onClose={close} />}
       <Toasts />
+      <LightboxHost />
     </>
   );
 }

@@ -16,7 +16,55 @@ const VERB: Record<string, [string, string, string]> = {
   ls: ["Listed", "folder", "folders"],
   Agent: ["Ran", "agent", "agents"],
   subagent: ["Ran", "agent", "agents"],
+  html_render: ["Rendered", "visual", "visuals"],
 };
+
+const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
+
+export function isImagePath(p: unknown): p is string {
+  return typeof p === "string" && p.length > 0 && !/[\r\n]/.test(p) && IMAGE_PATH_RE.test(p.trim());
+}
+
+/** Path of an image read by a completed non-error `read` tool call, or null. */
+export function readImagePath(t: ToolView): string | null {
+  if (t.name !== "read" || t.state !== "ok" || t.isError) return null;
+  const raw = t.args?.path ?? t.args?.file_path ?? t.args?.file;
+  return isImagePath(raw) ? raw.trim() : null;
+}
+
+/** Distinct image paths opened by `read` across a run of tools, in viewing order. */
+export function viewedImagePaths(tools: ToolView[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of tools) {
+    const p = readImagePath(t);
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+export interface HtmlRenderRef {
+  id: string;
+  title: string;
+  height: number;
+}
+
+/** Completed `html_render` visuals in a run of tools. */
+export function htmlRendersOf(tools: ToolView[]): HtmlRenderRef[] {
+  const out: HtmlRenderRef[] = [];
+  for (const t of tools) {
+    if (t.name !== "html_render" || t.state !== "ok" || t.isError) continue;
+    const id = t.details?.htmlRenderId;
+    if (typeof id !== "string" || !id) continue;
+    const title = typeof t.details?.htmlRenderTitle === "string" && t.details.htmlRenderTitle.trim() ? t.details.htmlRenderTitle.trim() : String(t.args?.title ?? "Visual");
+    const h = typeof t.details?.htmlRenderHeight === "number" && Number.isFinite(t.details.htmlRenderHeight) ? t.details.htmlRenderHeight : 360;
+    out.push({ id, title, height: h });
+  }
+  return out;
+}
 
 /** "Ran 6 commands, read 2 files" plus failure count and total time, for a collapsed run of steps. */
 export function activitySummary(tools: ToolView[]) {

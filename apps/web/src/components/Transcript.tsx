@@ -11,11 +11,14 @@ import { copyText, cx, fmtDuration } from "../util";
 import { CopyButton } from "./common";
 import { composer } from "./composerApi";
 import { CommandGroup, ExploreGroup, isExploreRun, ToolRow, toolRuns } from "./Tools";
-import { activitySummary, blocks } from "../steps";
+import { activitySummary, blocks, htmlRendersOf, viewedImagePaths } from "../steps";
 import type { Step } from "../steps";
 import { ApprovalCard } from "./Approval";
 import { Hero } from "./Hero";
+import { HtmlRenderFrame } from "./HtmlRenderFrame";
+import { openLightbox } from "./Lightbox";
 import { OrbitalSpinner, StatusGlyph, StatusPill } from "./Status";
+import { ViewedImagesStrip } from "./ViewedImages";
 
 // ---------------------------------------------------------------- rows
 
@@ -27,7 +30,12 @@ const UserRow = memo(function UserRow({ it }: { it: Extract<Item, { kind: "user"
         {it.images.length > 0 && (
           <div className="bubble-imgs">
             {it.images.map((src, i) => (
-              <img key={i} src={src} alt={`attachment ${i + 1}`} onClick={() => window.open(src, "_blank", "noopener")} />
+              <img
+                key={i}
+                src={src}
+                alt={`attachment ${i + 1}`}
+                onClick={() => openLightbox(it.images.map((s, k) => ({ src: s, name: `Attachment ${k + 1}` })), i)}
+              />
             ))}
           </div>
         )}
@@ -214,44 +222,66 @@ const MetaRow = memo(function MetaRow({ it }: { it: Extract<Item, { kind: "meta"
 /** A run of thinking and tool steps as one line ("Ran 6 commands, read 2 files"), like Claude. */
 const Activity = memo(function Activity({ steps }: { steps: Step[] }) {
   const [open, setOpen] = useState(false);
-  const tools = steps.flatMap((s) => (s.kind === "tools" ? s.tools : []));
+  const tools = useMemo(() => steps.flatMap((s) => (s.kind === "tools" ? s.tools : [])), [steps]);
   const live = steps.some((s) => (s.kind === "thinking" ? !s.done : s.tools.some((t) => t.state === "running" || t.state === "waiting")));
-  if (steps.length === 1 || !tools.length) return <>{steps.map((s) => <Row key={s.id} it={s} planMode={false} />)}</>;
+  const viewedImages = useMemo(() => viewedImagePaths(tools), [tools]);
+  const renders = useMemo(() => htmlRendersOf(tools), [tools]);
+  const extras = (
+    <>
+      {viewedImages.length > 0 && <ViewedImagesStrip paths={viewedImages} />}
+      {renders.map((r) => (
+        <HtmlRenderFrame key={r.id} render={r} />
+      ))}
+    </>
+  );
+  if (steps.length === 1 || !tools.length) {
+    return (
+      <>
+        {steps.map((s) => (
+          <Row key={s.id} it={s} planMode={false} />
+        ))}
+        {extras}
+      </>
+    );
+  }
   const { text, failed, ms } = activitySummary(tools);
   const last = steps[steps.length - 1];
   return (
-    <div className={cx("activity turn", open && "open", !live && "done-row")}>
-      <button className="act-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <StatusGlyph tone={live ? "running" : failed ? "err" : "ok"} size="sm" />
-        <span className="act-txt">{text}</span>
-        {failed > 0 && (
-          <>
-            <span className="act-sep" aria-hidden="true">·</span>
-            <span className="act-err">{failed} failed</span>
-          </>
-        )}
-        {!live && ms > 0 && (
-          <>
-            <span className="act-sep" aria-hidden="true">·</span>
-            <span className="act-ms">{fmtDuration(ms)}</span>
-          </>
-        )}
-        <Icon name="chev" className="chev" />
-      </button>
-      {open ? (
-        <div className="act-body">
-          {steps.map((s) => (
-            <Row key={s.id} it={s} planMode={false} />
-          ))}
-        </div>
-      ) : (
-        live && (
+    <>
+      <div className={cx("activity turn", open && "open", !live && "done-row")}>
+        <button className="act-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <StatusGlyph tone={live ? "running" : failed ? "err" : "ok"} size="sm" />
+          <span className="act-txt">{text}</span>
+          {failed > 0 && (
+            <>
+              <span className="act-sep" aria-hidden="true">·</span>
+              <span className="act-err">{failed} failed</span>
+            </>
+          )}
+          {!live && ms > 0 && (
+            <>
+              <span className="act-sep" aria-hidden="true">·</span>
+              <span className="act-ms">{fmtDuration(ms)}</span>
+            </>
+          )}
+          <Icon name="chev" className="chev" />
+        </button>
+        {open ? (
           <div className="act-body">
-            <Row it={last} planMode={false} />
+            {steps.map((s) => (
+              <Row key={s.id} it={s} planMode={false} />
+            ))}
           </div>
-        )
-      )}
-    </div>
+        ) : (
+          live && (
+            <div className="act-body">
+              <Row it={last} planMode={false} />
+            </div>
+          )
+        )}
+      </div>
+      {extras}
+    </>
   );
 });
 

@@ -41,8 +41,25 @@ export function contentSecurityPolicy() {
     "connect-src 'self'",
     "worker-src 'self' blob:",
     "object-src 'none'",
-    "frame-src 'none'",
+    "frame-src 'self'",
     "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+/** Isolated CSP for sandboxed inline HTML render iframes (`sandbox="allow-scripts allow-forms"`). */
+export function htmlRenderCsp() {
+  return [
+    "default-src 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "img-src data: https:",
+    "font-src data: https:",
+    "media-src data:",
+    "connect-src 'none'",
+    "object-src 'none'",
+    "frame-ancestors 'self'",
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");

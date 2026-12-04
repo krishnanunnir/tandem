@@ -16,6 +16,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { ApiError, dispatch } from "./api.ts";
 import type { App } from "./app.ts";
+import { HTML_RENDER_CSP, readHtmlRender } from "./features/html_render.ts";
 import type { WireEvent } from "./host.ts";
 import { pushWireEvent } from "./rpc.ts";
 
@@ -167,6 +168,12 @@ export function createServer(app: App, opts: ServerOptions) {
       }
 
       if (!authed(req, url)) return send(res, 401, { error: "unauthorized" });
+
+      if (req.method === "GET" && url.pathname.startsWith("/api/html-render/")) {
+        const id = decodeURIComponent(url.pathname.slice("/api/html-render/".length));
+        const html = readHtmlRender(id);
+        return send(res, 200, html, "text/html; charset=utf-8", { "Content-Security-Policy": HTML_RENDER_CSP });
+      }
 
       if (req.method === "GET" && url.pathname === "/api/stream") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
