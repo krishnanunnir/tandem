@@ -144,6 +144,43 @@ describe("UiBroker", () => {
     assert.equal(disposed, true);
     assert.equal(broker.pendingPrompts().length, 0);
   });
+
+  it("cancels in-flight async ctx.ui.custom() factories cleanly without zombie prompts", async () => {
+    const broker = new UiBroker(() => {});
+    const ui = broker.createExtensionUIContext();
+    let disposed = false;
+    let resolveFactory!: (comp: any) => void;
+    const p = ui.custom(() => new Promise((res) => { resolveFactory = res; }));
+    await new Promise((r) => setTimeout(r, 5));
+    broker.cancelAll();
+    assert.equal(await p, undefined);
+    resolveFactory({ render: () => ["late"], invalidate() {}, dispose() { disposed = true; } });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(broker.pendingPrompts().length, 0);
+    assert.equal(disposed, true);
+  });
+
+  it("throttles rapid requestRender() bursts on virtual TUI components", async () => {
+    const events: any[] = [];
+    const broker = new UiBroker((ev) => events.push(ev));
+    const ui = broker.createExtensionUIContext();
+    let trigger!: () => void;
+    let finish!: () => void;
+    const p = ui.custom<number>((tui, _theme, _kb, done) => {
+      let n = 0;
+      trigger = () => { n++; tui.requestRender(); };
+      finish = () => done(n);
+      return { render: () => [`tick=${n}`], invalidate() {} };
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 300; i++) trigger();
+    await new Promise((r) => setTimeout(r, 40));
+    const frames = events.filter((e) => e.t === "ui_tui_frame");
+    assert.ok(frames.length >= 1 && frames.length <= 5, `expected coalesced frames, got ${frames.length}`);
+    assert.equal(frames.at(-1)?.lines[0], "tick=300");
+    finish();
+    assert.equal(await p, 300);
+  });
 });
 
 describe("Extension guard & RPC integration", () => {
@@ -193,11 +230,21 @@ describe("Extension guard & RPC integration", () => {
       const proj = await app.openProject(projectDir);
       const host = await app.host(proj.id);
 
-      // Verify command is exposed in Host.state()
+      // Verify command is exposed in Host.state() and runs with mode === "tui", settling cleanly to idle
       const st: any = host.state();
       assert.ok(Array.isArray(st.commands));
       assert.ok(st.commands.some((c: any) => c.name === "hello-ext" && c.source === "extension"));
       assert.equal(host.session.extensionRunner?.hasUI(), true);
+
+      const evs: any[] = [];
+      const off = host.subscribe((e) => evs.push(e));
+      await host.prompt("/hello-ext");
+      await new Promise((r) => setTimeout(r, 50));
+      off();
+      assert.equal(host.isBusy, false);
+      assert.ok(evs.some((e) => e.t === "idle"), "non-streaming extension command must emit idle");
+      assert.ok(evs.some((e) => e.t === "ui_notify" && e.message === "Hello from extension"));
+      assert.equal(host.ui.uiState().statuses.hello, "greeted");
 
       // Verify extensions.list returns our extension
       const listed: any = await dispatch(app, "extensions.list", { projectId: proj.id });

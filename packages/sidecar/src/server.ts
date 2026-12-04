@@ -125,7 +125,7 @@ export function createServer(app: App, opts: ServerOptions) {
       req.on("error", reject);
     });
 
-  const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+  const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
   const servePage = (res: http.ServerResponse) => {
     let page = process.env.HARNESS_DEV ? undefined : pageCache;

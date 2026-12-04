@@ -86,11 +86,24 @@ function isInternalExtension(ext: any): boolean {
   return p.startsWith("<inline:") || p.startsWith("builtin:");
 }
 
+const GENERIC_EXT_DIRS = new Set(["dist", "build", "src", "lib", "pi-extension", "extension", "extensions"]);
+
 function extensionDisplayName(ext: any): string {
   const p = String(ext?.path ?? "");
   const base = path.basename(p);
   if (/^index\.[cm]?[jt]sx?$/i.test(base)) {
-    return path.basename(path.dirname(p)) || base;
+    let dir = path.dirname(p);
+    let folder = path.basename(dir);
+    if (GENERIC_EXT_DIRS.has(folder.toLowerCase())) {
+      const parent = path.basename(path.dirname(dir));
+      if (parent && parent !== "node_modules" && !GENERIC_EXT_DIRS.has(parent.toLowerCase())) {
+        return parent;
+      }
+      const src = String(ext?.sourceInfo?.source ?? "").replace(/^(npm|git):/, "");
+      const tail = src.split("/").filter(Boolean).pop();
+      if (tail) return tail.replace(/\.git$/, "");
+    }
+    return folder || base;
   }
   return base.replace(/\.[cm]?[jt]sx?$/i, "") || p;
 }

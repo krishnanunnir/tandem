@@ -196,6 +196,7 @@ interface PendingEntry {
 export class UiBroker {
   private pending = new Map<string, PendingEntry>();
   private tuiSessions = new Map<string, ActiveTuiSession>();
+  private inFlightCustoms = new Set<() => void>();
   private statuses = new Map<string, string>();
   private widgets = new Map<string, UiWidget>();
   private workingMsg: string | null = null;
@@ -253,6 +254,9 @@ export class UiBroker {
 
   /** Cancel every parked prompt and dispose every active virtual TUI component. */
   cancelAll() {
+    for (const cancel of [...this.inFlightCustoms]) {
+      cancel();
+    }
     for (const [id, entry] of [...this.pending]) {
       this.pending.delete(id);
       entry.cleanup();
@@ -387,12 +391,15 @@ export class UiBroker {
       const finish = (result: unknown) => {
         if (settled) return;
         settled = true;
+        this.inFlightCustoms.delete(cancelInFlight);
         this.pending.delete(id);
         this.tuiSessions.delete(id);
         if (session) this.disposeTui(session);
         this.emit({ t: "ui_prompt_done", id });
         resolve(result as T);
       };
+      const cancelInFlight = () => finish(undefined);
+      this.inFlightCustoms.add(cancelInFlight);
 
       const inputListeners = new Set<(data: string) => { consume?: boolean; data?: string } | undefined>();
       const overlays: { component: any; hidden: boolean }[] = [];

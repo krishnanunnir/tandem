@@ -452,7 +452,7 @@ export class Host {
       uiContext: this.ui.createExtensionUIContext({
         getThemes: () => (s.resourceLoader as any)?.getThemes?.()?.themes ?? [],
       }),
-      mode: "rpc",
+      mode: "tui",
       commandContextActions: {
         waitForIdle: () => s.waitForIdle(),
         newSession: async (options) => {
@@ -712,7 +712,14 @@ export class Host {
     }
     this.running = true;
     // Fire and forget: progress arrives as events.
-    s.prompt(text, images ? { images } : undefined).then(() => { if (!s.isStreaming) this.running = false; }, (err: any) => {
+    s.prompt(text, images ? { images } : undefined).then(() => {
+      if (this.running && !s.isStreaming) {
+        // Handled without starting an agent turn (e.g. an extension /command or input hook): clear optimistic busy state.
+        this.running = false;
+        this.emit({ t: "idle", aborted: false, error: null });
+        this.emit({ t: "state", state: this.state() });
+      }
+    }, (err: any) => {
       this.running = false;
       this.lastError = String(err?.message ?? err);
       this.emit({ t: "error", text: this.lastError });

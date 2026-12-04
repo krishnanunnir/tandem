@@ -74,7 +74,8 @@ export function sendText(text: string, opts: { as?: "steer" | "followUp"; images
     return true;
   }
   const v = ps.getSnapshot();
-  if (!v.state?.model) {
+  const isSlash = text.trimStart().startsWith("/") && !opts.images?.length;
+  if (!v.state?.model && !isSlash) {
     openSettings("models");
     toast("Add an API key or model first");
     return false;
