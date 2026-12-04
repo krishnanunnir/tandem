@@ -5,7 +5,7 @@ import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import type { Project, State } from "../types";
 import { VERSION, call } from "../transport";
-import { setTheme, useTheme } from "../theme";
+import { ACCENTS, setAccent, setTheme, useTheme } from "../theme";
 import type { ThemePref } from "../theme";
 import { MOD, cx, fmtTokens } from "../util";
 import { Switch, askConfirm } from "../components/common";
@@ -173,7 +173,7 @@ function UpdatesSection() {
 }
 
 export function AppearancePane() {
-  const { pref } = useTheme();
+  const { pref, accent } = useTheme();
   return (
     <>
       <h3>Theme</h3>
@@ -187,6 +187,15 @@ export function AppearancePane() {
             <span className="lbl">
               <Icon name={icon} /> {label}
             </span>
+          </button>
+        ))}
+      </div>
+      <h3>Accent</h3>
+      <div className="theme-cards">
+        {ACCENTS.map(([k, label, hex]) => (
+          <button key={k} className={cx("theme-card", accent === k && "on")} aria-pressed={accent === k} onClick={() => setAccent(k)}>
+            <span className="swatch sw-accent" style={{ background: hex }} />
+            <span className="lbl">{label}</span>
           </button>
         ))}
       </div>

@@ -9,7 +9,6 @@ import { cx, MOD, shortAgo, shortTitle, storage } from "../util";
 import { askText, Popover } from "./common";
 import { composer } from "./composerApi";
 import { TitleInput } from "./Topbar";
-import { StatusGlyph } from "./Status";
 
 export async function openFolder() {
   let path: string | null = null;
@@ -39,54 +38,6 @@ async function fetchProjectSessions(pid: string, query?: string): Promise<ProjSe
   const list = Array.isArray(page?.sessions) ? page.sessions : [];
   const archived = Array.isArray(arch) ? arch : [];
   return { list, archived };
-}
-
-const TONES = ["indigo", "rose", "emerald", "amber", "teal", "violet", "coral", "sky"] as const;
-type Tone = (typeof TONES)[number];
-
-/** Deterministic 2-letter folder monogram ("Harness" -> "HS", "my-project" -> "MP", "nova" -> "NA"). */
-function folderCode(name: string): string {
-  const clean = name.trim();
-  if (!clean) return "PR";
-  const words = clean.split(/[\s._-]+/).filter(Boolean);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-  if (clean.length === 1) return clean.toUpperCase();
-  return (clean[0] + clean[clean.length - 1]).toUpperCase();
-}
-
-function hashKey(key: string): number {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return h;
-}
-
-function folderTone(key: string): Tone {
-  return TONES[hashKey(key) % TONES.length];
-}
-
-/** Assign collision-free tones across open projects so distinct repos never share a color (up to 8). */
-function assignProjectTones(projects: Project[]): Map<string, Tone | "scratch"> {
-  const map = new Map<string, Tone | "scratch">();
-  const used = new Set<Tone>();
-  const sorted = [...projects].sort((a, b) => a.id.localeCompare(b.id));
-  for (const p of sorted) {
-    if (p.scratch) {
-      map.set(p.id, "scratch");
-      continue;
-    }
-    const start = hashKey(p.id || p.name) % TONES.length;
-    let chosen: Tone = TONES[start];
-    for (let step = 0; step < TONES.length; step++) {
-      const candidate = TONES[(start + step) % TONES.length];
-      if (!used.has(candidate)) {
-        chosen = candidate;
-        used.add(candidate);
-        break;
-      }
-    }
-    map.set(p.id, chosen);
-  }
-  return map;
 }
 
 function fmtRelTime(ts?: number): string {
@@ -127,14 +78,12 @@ interface UnifiedRow {
 
 const ThreadCard = memo(function ThreadCard({
   row,
-  tone,
   workingSince,
   showPin = true,
   onOpen,
   onFlag,
 }: {
   row: UnifiedRow;
-  tone: Tone | "scratch";
   workingSince?: number;
   showPin?: boolean;
   onOpen: (pid: string, path: string) => void;
@@ -144,18 +93,12 @@ const ThreadCard = memo(function ThreadCard({
   const [editing, setEditing] = useState(false);
   const { pid, project, s, liveName, active, busy, approvals, interrupted, childId, settled } = row;
   const shownTitle = (liveName || s.title || "New session").replace(/^\s*↳\s*/, "");
-  const code = folderCode(project.name);
   const label = project.scratch ? "No folder" : project.name;
-  const badge = (
-    <span className="p-chip">
-      <span className="p-tag">{project.scratch ? <Icon name="spark" className="p-tag-ic" /> : code}</span>
-      <span className="p-name">{label}</span>
-    </span>
-  );
+  const badge = <span className="p-name">{label}</span>;
 
   return (
     <div
-      className={cx("sb-row", "t-wrap", `pt-${tone}`, active && "active")}
+      className={cx("sb-row", "t-wrap", active && "active")}
       onContextMenu={(e) => {
         const more = e.currentTarget.querySelector<HTMLElement>(".row-more");
         if (!more) return;
@@ -191,11 +134,22 @@ const ThreadCard = memo(function ThreadCard({
             {showPin && s.pinned && <Icon name="pin" className="t-pin" />}
             <span className="t-right">
               {approvals > 0 ? (
-                <span className="ap-pill">Approval{approvals > 1 ? ` · ${approvals}` : ""}</span>
+                <span className="t-st warn">
+                  <Icon name="alert" />
+                  Needs approval{approvals > 1 ? ` · ${approvals}` : ""}
+                </span>
               ) : busy ? (
                 <WorkingTimer since={workingSince ?? Date.now()} />
               ) : interrupted ? (
-                <StatusGlyph tone="paused" size="sm" title="Interrupted" />
+                <span className="t-st err">
+                  <Icon name="stop" />
+                  Interrupted
+                </span>
+              ) : settled ? (
+                <span className="t-st ok">
+                  <Icon name="check" />
+                  Done
+                </span>
               ) : (
                 <span className="t-time mono">{fmtRelTime(s.modified || s.created)}</span>
               )}
@@ -408,8 +362,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   }, [query]);
 
   const trackedProjects = useMemo(() => projects.slice(0, 12), [projects]);
-  const projectTones = useMemo(() => assignProjectTones(trackedProjects), [trackedProjects]);
-  const toneOf = useCallback((p: Project) => projectTones.get(p.id) ?? folderTone(p.id || p.name), [projectTones]);
 
   // Projects that currently have at least one session in the feed (for the quick project filter strip).
   const filterProjects = useMemo(() => {
@@ -575,16 +527,12 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         <button className="icon-btn sm" onClick={onCollapse} title={`Close sidebar (${MOD}B)`} aria-label="Close sidebar">
           <Icon name="panel" />
         </button>
-        <button
-          className={cx("icon-btn sm sb-item primary", isNewSession && "is-on")}
-          onClick={() => void newSession()}
-          title={`New session (${MOD}N)`}
-          aria-label="New session"
-          aria-pressed={isNewSession}
-        >
-          <Icon name="edit" />
-        </button>
       </div>
+      <button className="sb-new" onClick={() => void newSession()} aria-pressed={isNewSession}>
+        <Icon name="plus" />
+        <span>New session</span>
+        <span className="kbd">{MOD}N</span>
+      </button>
 
       {filterProjects.length > 1 && (
         <div className="sb-pbar" role="tablist" aria-label="Filter by project">
@@ -597,18 +545,16 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
             All
           </button>
           {filterProjects.map((p) => {
-            const tone = toneOf(p);
             const on = projectFilter === p.id;
             return (
               <button
                 key={p.id}
                 role="tab"
                 aria-selected={on}
-                className={cx("sb-ppill", `pt-${tone}`, on && "on")}
+                className={cx("sb-ppill", on && "on")}
                 title={p.path}
                 onClick={() => setProjectFilter(on ? null : p.id)}
               >
-                <span className="sb-pdot" aria-hidden="true" />
                 <span className="sb-pname">{p.name}</span>
               </button>
             );
@@ -628,7 +574,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
               <ThreadCard
                 key={row.s.path}
                 row={row}
-                tone={toneOf(row.project)}
                 workingSince={workingSinceRef.current.get(row.s.path)}
                 showPin={false}
                 onOpen={onOpen}
@@ -646,13 +591,10 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           </>
         )}
         {startingRow && (
-          <div className={cx("sb-row", "t-wrap", `pt-${toneOf(startingRow.project)}`, "active")}>
+          <div className="sb-row t-wrap active">
             <div className="sb-session t-card active">
               <div className="t-meta">
-                <span className="p-chip">
-                  <span className="p-tag">{startingRow.project.scratch ? <Icon name="spark" className="p-tag-ic" /> : folderCode(startingRow.project.name)}</span>
-                  <span className="p-name">{startingRow.project.scratch ? "No folder" : startingRow.project.name}</span>
-                </span>
+                <span className="p-name">{startingRow.project.scratch ? "No folder" : startingRow.project.name}</span>
                 <span className="t-right">
                   {startingRow.busy ? <WorkingTimer since={Date.now()} /> : <span className="t-time mono">now</span>}
                 </span>
@@ -665,7 +607,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           <ThreadCard
             key={row.s.path}
             row={row}
-            tone={toneOf(row.project)}
             workingSince={workingSinceRef.current.get(row.s.path)}
             onOpen={onOpen}
             onFlag={onFlag}
@@ -701,7 +642,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
                     <ThreadCard
                       key={row.s.path}
                       row={row}
-                      tone={toneOf(row.project)}
                       workingSince={workingSinceRef.current.get(row.s.path)}
                       onOpen={onOpen}
                       onFlag={onFlag}
@@ -725,7 +665,6 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
                     <ThreadCard
                       key={row.s.path}
                       row={row}
-                      tone={toneOf(row.project)}
                       onOpen={onOpen}
                       onFlag={onFlag}
                     />

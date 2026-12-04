@@ -1,16 +1,17 @@
 /* ===================================================================
-   Design tokens — warm, paper-like palette in light, deep warm greys
-   in dark, with a single clay accent.
+   Design tokens. One accent per palette (indigo default, forest, plum;
+   chosen in Settings > Appearance via data-accent), neutral everything
+   else. Status colours (green/red/amber/blue) are the same in every palette.
    =================================================================== */
 :root {
-  --bg:            #fbfbf9;
-  --bg-sidebar:    #f4f3f0;
+  --bg:            #ffffff;
+  --bg-sidebar:    #f5f6f8;
   --bg-raised:     #ffffff;
   --bg-hover:      rgba(28, 25, 23, 0.05);
   --bg-active:     rgba(28, 25, 23, 0.085);
-  --bg-user:       #f1f0ec;
-  --bg-code:       #f6f5f2;
-  --bg-inset:      #f1f0ec;
+  --bg-user:       #eef0f4;
+  --bg-code:       #f5f6f8;
+  --bg-inset:      #f1f2f5;
   --fg:            #1c1917;
   --fg-body:       #322f2c;
   --fg-soft:       #3a3633;
@@ -18,11 +19,11 @@
   --fg-faint:      #a8a29d;
   --border:        rgba(28, 25, 23, 0.11);
   --border-strong: rgba(28, 25, 23, 0.2);
-  --accent:        #3b5bdb;
-  --accent-hover:  #304ec4;
+  --accent:        #3b4fd8;
+  --accent-hover:  #2f40b8;
   --accent-fg:     #ffffff;
-  --accent-soft:   rgba(59, 91, 219, 0.09);
-  --accent-ring:   rgba(59, 91, 219, 0.32);
+  --accent-soft:   rgba(59, 79, 216, 0.10);
+  --accent-ring:   rgba(59, 79, 216, 0.32);
   --green:         #2f7a3d;
   --green-soft:    rgba(47, 122, 61, 0.1);
   --red:           #c0392b;
@@ -50,6 +51,16 @@
   --sidebar-w: 272px;
   --col: 768px;
   --ease: cubic-bezier(.2,.8,.2,1);
+  /* Selected sidebar row: opaque so the hover-action fade can match it. */
+  --bg-selected: color-mix(in srgb, var(--accent) 11%, var(--bg-sidebar));
+}
+:root[data-accent="forest"] {
+  --bg: #fbfbf9; --bg-sidebar: #f2f3ee; --bg-user: #ecefe6; --bg-code: #f4f5f0; --bg-inset: #eef0e9;
+  --accent: #1f6b47; --accent-hover: #185539; --accent-soft: rgba(31, 107, 71, 0.11); --accent-ring: rgba(31, 107, 71, 0.32);
+}
+:root[data-accent="plum"] {
+  --bg: #fcfbfc; --bg-sidebar: #f5f3f6; --bg-user: #efebf1; --bg-code: #f6f4f7; --bg-inset: #f0edf2;
+  --accent: #7a3b8f; --accent-hover: #632f75; --accent-soft: rgba(122, 59, 143, 0.10); --accent-ring: rgba(122, 59, 143, 0.30);
 }
 
 :root[data-theme="dark"] {
@@ -68,11 +79,11 @@
   --fg-faint:      #6c6762;
   --border:        rgba(245, 243, 240, 0.1);
   --border-strong: rgba(245, 243, 240, 0.19);
-  --accent:        #7f96ff;
-  --accent-hover:  #97aaff;
+  --accent:        #8c9cff;
+  --accent-hover:  #a3b0ff;
   --accent-fg:     #0f1530;
-  --accent-soft:   rgba(127, 150, 255, 0.13);
-  --accent-ring:   rgba(127, 150, 255, 0.42);
+  --accent-soft:   rgba(140, 156, 255, 0.14);
+  --accent-ring:   rgba(140, 156, 255, 0.42);
   --green:         #86c98a;
   --green-soft:    rgba(134, 201, 138, 0.12);
   --red:           #f28b7d;
@@ -91,6 +102,12 @@
   --tok-num:       #ef9f76;
   --tok-com:       #7a756f;
   --tok-fn:        #92abff;
+}
+:root[data-theme="dark"][data-accent="forest"] {
+  --accent: #6fc296; --accent-hover: #88d0a9; --accent-fg: #0c2217; --accent-soft: rgba(111, 194, 150, 0.13); --accent-ring: rgba(111, 194, 150, 0.40);
+}
+:root[data-theme="dark"][data-accent="plum"] {
+  --accent: #c99ada; --accent-hover: #d6b0e4; --accent-fg: #2a1233; --accent-soft: rgba(201, 154, 218, 0.14); --accent-ring: rgba(201, 154, 218, 0.40);
 }
 
 * { box-sizing: border-box; }
@@ -146,20 +163,17 @@ svg { flex: none; }
   padding: 0 8px 0 12px; height: 48px; flex: none;
   border-bottom: 0.5px solid var(--border);
 }
-.sb-top .icon-btn.sb-item.primary {
-  width: 28px; height: 28px; padding: 0;
-  border: 0.5px solid var(--border);
-  background: var(--bg-hover); box-shadow: none; color: var(--fg-soft);
-  display: inline-grid; place-items: center; flex: none;
+.sb-new {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  height: 34px; margin: 8px 8px 2px; padding: 0 10px; border-radius: 8px;
+  background: var(--accent-soft); border: 0.5px solid var(--accent-ring); color: var(--accent);
+  font-size: 13.5px; font-weight: 600; text-align: left;
+  transition: border-color .12s;
 }
-.sb-top .icon-btn.sb-item.primary:hover { background: var(--bg-active); border-color: var(--border-strong); color: var(--fg); transform: none; }
-.sb-top .icon-btn.sb-item.primary.is-on {
-  background: var(--accent-soft);
-  border-color: var(--accent-ring);
-  color: var(--accent);
-}
-.sb-top .icon-btn.sb-item.primary.is-on svg { color: var(--accent); }
-.sb-top .icon-btn.sb-item.primary:active { background: var(--bg-active); transform: scale(.95); }
+.sb-new:hover, .sb-new[aria-pressed="true"] { border-color: var(--accent); }
+.sb-new svg { width: 15px; height: 15px; }
+.sb-new span:first-of-type { flex: 1; }
+.sb-new .kbd { color: var(--fg-muted); font-weight: 500; }
 .sb-srch-inline {
   flex: 1; min-width: 0; position: relative;
   display: flex; align-items: center; gap: 7px;
