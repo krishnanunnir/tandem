@@ -832,7 +832,7 @@ body.resizing iframe { pointer-events: none; }
 .plan-item svg { width: 15px; height: 15px; color: var(--fg-muted); }
 .plan-item .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-item .sub { font-size: 11.5px; color: var(--fg-faint); }
-.plan-md { padding: 4px 16px 20px; font-size: 14px; }
+.plan-md { padding: 4px 16px 20px; font-size: 14.5px; }
 
 /* agents */
 .agents { padding: 4px 8px 12px; }
@@ -901,7 +901,6 @@ body.resizing iframe { pointer-events: none; }
 @media (max-width: 480px) {
   .pill .pill-l { display: none; }
   .pill { padding: 0 9px; }
-  .bubble { max-width: 92%; }
   .policy-row { flex-wrap: wrap; }
   .seg.small { width: 100%; }
 }

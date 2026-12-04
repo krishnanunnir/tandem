@@ -76,8 +76,8 @@ function buildThemePayload(appearance: "light" | "dark"): ThemePayload {
           "--chart-5": "#fb7185",
           "--chart-6": "#a3e635",
           "--radius": "10px",
-          "--font-sans": '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
-          "--font-mono": 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
+          "--font-sans": '"Source Sans 3 Variable", "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+          "--font-mono": '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace',
         }
       : {
           "--background": "#fbfbf9",
@@ -116,8 +116,8 @@ function buildThemePayload(appearance: "light" | "dark"): ThemePayload {
           "--chart-5": "#e11d48",
           "--chart-6": "#65a30d",
           "--radius": "10px",
-          "--font-sans": '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
-          "--font-mono": 'ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace',
+          "--font-sans": '"Source Sans 3 Variable", "Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+          "--font-mono": '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace',
         },
   };
 }
