@@ -5,10 +5,9 @@
  * - runs the pi sidecar (`sidecar.mjs --stdio`) under Electron's own Node and
  *   bridges it to the renderer over IPC (see docs/protocol.md)
  * - owns native bits: folder picker, notifications, badge, menu, power blocker,
- *   window state, and the OS-keychain-sealed credential key
+ *   and window state
  */
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -22,7 +21,6 @@ import {
   Notification,
   powerSaveBlocker,
   protocol,
-  safeStorage,
   screen,
   session,
   shell,
@@ -65,7 +63,6 @@ function sidecarCommand(): { command: string; args: string[]; env: NodeJS.Proces
   const extra = ["--stdio", ...(DEMO ? ["--demo"] : []), ...(OFFLINE ? ["--offline"] : [])];
   // V8 compile cache: ~10% faster sidecar starts after the first launch (pi's module graph is large).
   const env: NodeJS.ProcessEnv = { NODE_COMPILE_CACHE: path.join(app.getPath("userData"), "compile-cache"), ...process.env, HARNESS_DESKTOP: "1" };
-  delete env.HARNESS_CRED_KEY;
   delete env.ELECTRON_RUN_AS_NODE;
   // Rust host core: shipped in resources/bin when packaged, built in the repo's target/ in dev.
   if (!env.HARNESS_HOST_CORE) {
@@ -80,38 +77,6 @@ function sidecarCommand(): { command: string; args: string[]; env: NodeJS.Proces
     return { command: process.env.HARNESS_NODE || "node", args: [src, ...extra], env };
   }
   return { command: process.execPath, args: [unpacked(path.join(__dirname, "sidecar.mjs")), ...extra], env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
-}
-
-// ------------------------------------------------------ credential key
-
-/** A random 32-byte key sealed with the OS keychain (safeStorage); undefined if unavailable. */
-async function credentialKey(): Promise<string | undefined> {
-  try {
-    if (!(await safeStorage.isAsyncEncryptionAvailable())) return undefined;
-    // On Linux without a secret service, Chromium falls back to a hard-coded password: not a keychain.
-    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") return undefined;
-    const file = path.join(app.getPath("userData"), "keyring.bin");
-    const save = async (key: string) => {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, await safeStorage.encryptStringAsync(key), { mode: 0o600 });
-      fs.renameSync(tmp, file);
-    };
-    if (fs.existsSync(file)) {
-      // A key that exists but cannot be unsealed is an error, not a reason to mint a new one
-      // (that would orphan the stored credentials).
-      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(fs.readFileSync(file));
-      if (Buffer.from(result, "base64").length !== 32) throw new Error("keyring.bin holds an invalid key");
-      if (shouldReEncrypt) await save(result);
-      return result;
-    }
-    const key = crypto.randomBytes(32).toString("base64");
-    await save(key);
-    return key;
-  } catch (err) {
-    console.error("[harness] credential key unavailable:", err);
-    return undefined;
-  }
 }
 
 // ----------------------------------------------------------- windows
@@ -208,6 +173,22 @@ function createWindow() {
   // ready-to-show is unreliable on some Linux setups (e.g. virtual displays); the
   // first load finishing is not.
   win.webContents.once("did-finish-load", show);
+  let loadRetries = 0;
+  win.webContents.on("did-fail-load", (_e, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return; // -3 = ERR_ABORTED
+    console.error(`[harness] renderer failed to load (${code}: ${desc}) ${url}`);
+    if (loadRetries++ < 1 && !win.isDestroyed()) {
+      setTimeout(() => !win.isDestroyed() && win.loadURL(devUrl ? `${devUrl}/` : `${ORIGIN}/`), 300);
+    } else {
+      show();
+    }
+  });
+  win.webContents.on("render-process-gone", (_e, details) => {
+    console.error(`[harness] renderer process gone (${details.reason}, exit ${details.exitCode})`);
+    if (details.reason !== "clean-exit" && !win.isDestroyed()) {
+      win.loadURL(devUrl ? `${devUrl}/` : `${ORIGIN}/`);
+    }
+  });
   win.on("closed", () => {
     clearTimeout(fallbackShow);
     windows.delete(win);
@@ -426,23 +407,11 @@ function callSidecar(method: string, params: Record<string, unknown> = {}): Prom
 }
 
 function startSidecar() {
-  sidecarStarted = (async () => {
-    const { command, args, env } = sidecarCommand();
-    // The keychain can block (e.g. a locked macOS keychain waiting on a prompt). Never let
-    // it stall startup: after a few seconds start without the key (credentials then use pi's
-    // own 0600 auth.json, as the pi CLI does) and say so.
-    const key = await Promise.race([
-      credentialKey(),
-      new Promise<undefined>((r) =>
-        setTimeout(() => (console.error("[harness] OS keychain did not answer within 8s; starting without the credential key"), r(undefined)), 8_000).unref(),
-      ),
-    ]);
-    if (key) env.HARNESS_CRED_KEY = key;
-    const c = (sidecar = new SidecarClient({ command, args, env, cwd: app.getPath("home") }));
-    wireSidecar(c);
-    c.start().catch((err) => console.error("[harness] sidecar failed to start:", err));
-    return c;
-  })();
+  const { command, args, env } = sidecarCommand();
+  const c = (sidecar = new SidecarClient({ command, args, env, cwd: app.getPath("home") }));
+  wireSidecar(c);
+  c.start().catch((err) => console.error("[harness] sidecar failed to start:", err));
+  sidecarStarted = Promise.resolve(c);
 }
 
 function wireSidecar(sidecar: SidecarClient) {

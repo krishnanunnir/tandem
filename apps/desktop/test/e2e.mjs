@@ -67,8 +67,7 @@ for (let attempt = 1; ; attempt++) {
     app = await playwright._electron.launch({
       executablePath: require("electron"),
       // Chromium refuses to run as root with its sandbox on (containers/CI).
-      // macOS CI has no unlocked login keychain: a real keychain call would wait on a prompt.
-      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []), appDir, proj],
+      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), appDir, proj],
       env: {
         ...launchEnv,
         HOME: home,

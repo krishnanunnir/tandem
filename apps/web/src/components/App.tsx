@@ -201,7 +201,10 @@ export function App() {
                     </p>
                   </div>
                 ) : (
-                  <div className="boot-spark" aria-label="Loading" />
+                  <div className="boot-status">
+                    <div className="boot-spark" aria-label="Loading" />
+                    {!ready && <span>{conn === "down" ? "Reconnecting to Tandem…" : "Starting Tandem…"}</span>}
+                  </div>
                 )}
               </div>
             </div>

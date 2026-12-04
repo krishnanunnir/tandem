@@ -15,7 +15,6 @@ import { createModelRuntime, HARNESS_DIR, Host } from "./host.ts";
 import type { HostFeatures, HostOptions } from "./host.ts";
 import type { WireEvent } from "./host.ts";
 import { installFeatures } from "./features/index.ts";
-import { CompositeCredentialStore, credentialKeyFromEnv, EncryptedCredentialStore, piAuthStorage } from "./credentials.ts";
 import { realpath } from "./fsutil.ts";
 import { Store } from "./store.ts";
 import type { ProjectRecord } from "./store.ts";
@@ -66,28 +65,14 @@ export class App {
     initTheme();
     installFeatures(app);
     // Start from the cached catalog; the network refresh (~1.4s) runs after startup instead of delaying it.
-    app.modelRuntime = await createModelRuntime(app.agentDir, false, await app.secureCredentials());
+    app.modelRuntime = await createModelRuntime(app.agentDir, false);
     if (!opts.offline) void app.modelRuntime.refresh({ allowNetwork: true }).then(() => app.refreshStates(), () => {});
     app.defaultModel = (await opts.setupModels?.(app.modelRuntime)) ?? undefined;
     return app;
   }
 
-  /** Where credentials live: "keychain" (desktop, encrypted with an OS-keychain key) or pi's auth.json. */
-  credentialStorage: "keychain" | "auth.json" = "auth.json";
-
-  /**
-   * In the desktop app Electron passes a key protected by the OS keychain. Providers in pi's auth.json
-   * stay there (shared with the pi CLI); only Tandem-only credentials are stored AES-256-GCM encrypted.
-   */
-  private async secureCredentials() {
-    const key = credentialKeyFromEnv();
-    if (!key) return undefined;
-    const local = new EncryptedCredentialStore(path.join(path.dirname(this.store.file), "credentials.enc"), key);
-    const store = new CompositeCredentialStore(await piAuthStorage(path.join(this.agentDir, "auth.json")), local);
-    await store.dropShadowed().catch((err) => console.error("credentials: cleanup failed:", err?.message ?? err));
-    this.credentialStorage = "keychain";
-    return store;
-  }
+  /** Credentials live in pi's 0600 auth.json, shared with the pi CLI. */
+  readonly credentialStorage = "auth.json" as const;
 
   // ------------------------------------------------------------ events
 

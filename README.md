@@ -117,7 +117,7 @@ On Windows and Linux, use Ctrl instead of ⌘.
 
 ```
 ┌──────────── Electron main (apps/desktop) ─ thin orchestrator ─────────────┐
-│ window, app:// protocol + CSP, IPC bridge, OS-keychain key, auto-update,  │
+│ window, app:// protocol + CSP, IPC bridge, auto-update,                 │
 │ notifications, menu, sidecar supervision                                   │
 └───────┬─────────────────────────────────────────────┬──────────────────────┘
         │ preload: window.harness (contextIsolation,  │ NDJSON over stdio
@@ -151,7 +151,7 @@ On Windows and Linux, use Ctrl instead of ⌘.
 | Renderer | Context isolation, sandboxed renderer, no Node globals, strict CSP, no remote content, `window.open` denied |
 | Policy | Per-tool allow / ask / deny, session and project rules, protected paths, risky-command detection |
 | Sandbox | Project-root enforcement (symlink- and short-name-safe), process groups with timeouts, secret-scrubbed environment |
-| Credentials | Encrypted with a key held by the OS keychain (Electron `safeStorage`) |
+| Credentials | Stored in `~/.pi/agent/auth.json` (mode `0600`), shared with the `pi` CLI |
 | Audit | Every decision, write and command logged to `~/.harness/audit/` |
 | Web UI | Loopback only, with a per-launch token |
 | Projects | Project-level `.pi` resources load only after you trust them |

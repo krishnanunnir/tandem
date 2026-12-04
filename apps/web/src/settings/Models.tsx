@@ -365,10 +365,6 @@ export function ModelsPane({ focus }: { focus?: string }) {
   const [data, setData] = useState<ModelsList | null>(null);
   const [f, setF] = useState(focus ?? "");
   const [flows, setFlows] = useState<Record<string, Flow>>({});
-  const [storage, setStorage] = useState<string>("auth.json");
-  useEffect(() => {
-    call<any>("app.info").then((i) => i?.credentialStorage && setStorage(i.credentialStorage)).catch(() => {});
-  }, []);
 
   useEffect(() => {
     loadModels(true).then(setData);
@@ -420,11 +416,7 @@ export function ModelsPane({ focus }: { focus?: string }) {
     <>
       <h3>Providers</h3>
       <p className="muted" style={{ margin: "0 0 8px" }}>
-        {storage === "keychain" ? (
-          <>Keys and sign-ins are encrypted on disk with a key protected by your system keychain. Environment variables like <code>ANTHROPIC_API_KEY</code> also work.</>
-        ) : (
-          <>Keys are stored in pi's credential file (<code>~/.pi/agent/auth.json</code>), shared with the pi CLI. Environment variables like <code>ANTHROPIC_API_KEY</code> also work.</>
-        )}
+        Keys are stored in pi's credential file (<code>~/.pi/agent/auth.json</code>, mode <code>0600</code>), shared with the pi CLI. Environment variables like <code>ANTHROPIC_API_KEY</code> also work.
       </p>
       <div className="sb-search" style={{ margin: "4px 0 8px" }}>
         <Icon name="search" />
