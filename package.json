@@ -1,7 +1,7 @@
 {
   "name": "harness-workspace",
   "private": true,
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "Harness: a fast, local desktop workspace for the pi coding agent",
   "license": "MIT",
   "workspaces": [
