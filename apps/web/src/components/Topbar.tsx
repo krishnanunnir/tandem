@@ -272,7 +272,11 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
 
   // Lightweight dirty-file count for the topbar Changes trigger.
   useEffect(() => {
-    if (!view.id || !st?.branch || view.busy) return;
+    if (!view.id || !st?.branch || st?.scratch) {
+      setDirtyCount(0);
+      return;
+    }
+    if (view.busy) return;
     let off = false;
     const t = setTimeout(() => {
       pcall<{ repo?: boolean; files?: unknown[]; staged?: unknown[]; unstaged?: unknown[]; untracked?: unknown[] }>("git.status")

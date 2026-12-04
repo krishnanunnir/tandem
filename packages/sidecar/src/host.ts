@@ -82,6 +82,8 @@ export interface HostOptions {
   offline?: boolean;
   /** Trust project-local pi resources (.pi/extensions, skills, settings). */
   trustProject?: boolean;
+  /** Folderless chat workspace ("No folder"). */
+  scratch?: boolean;
   /** Called before the first session is created, e.g. to register a demo provider. */
   setupModels?: (rt: ModelRuntime) => Promise<{ provider: string; id: string } | void> | { provider: string; id: string } | void;
   /** Keep sessions in memory only (tests). */
@@ -567,7 +569,8 @@ export class Host {
     return {
       projectId: this.id,
       cwd: this.cwd,
-      project: path.basename(this.cwd) || this.cwd,
+      project: this.opts.scratch ? "" : (path.basename(this.cwd) || this.cwd),
+      ...(this.opts.scratch ? { scratch: true } : {}),
       branch: this.branch,
       sessionId: s.sessionId,
       sessionFile: s.sessionFile,

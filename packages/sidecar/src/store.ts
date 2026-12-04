@@ -13,6 +13,8 @@ export interface ProjectRecord {
   path: string;
   name: string;
   pinned?: boolean;
+  /** Built-in folderless chat workspace ("No folder"). */
+  scratch?: boolean;
   lastOpened: number;
 }
 

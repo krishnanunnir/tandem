@@ -111,3 +111,70 @@ test("skillCommand: a run skill reads as /name args, even when cut short (sessio
   assert.equal(skillCommand('<skill name="x" location="/s/SKILL.md">\nbody that was trunc'), "/x");
   assert.equal(skillCommand("plain text"), "plain text");
 });
+
+test("skills CRUD: create, read with companion files, save, reload, and delete", async () => {
+  // Reject invalid skill names and blank descriptions.
+  await assert.rejects(() => call("skills.create", { name: "Bad_Name", description: "desc" }), /lowercase letters/);
+  await assert.rejects(() => call("skills.create", { name: "valid-one", description: "   " }), /description is required/);
+
+  // Create a user skill with YAML-special characters in description and manual-only flag.
+  const created = await call("skills.create", {
+    name: "release-notes",
+    scope: "user",
+    description: "Draft release notes: summarize PRs & commits",
+    body: "# Release notes\n\nGroup changes by area.",
+    userOnly: true,
+  });
+  assert.equal(created.name, "release-notes");
+  assert.equal(created.scope, "user");
+  const listed = created.state.skills.find((s: any) => s.name === "release-notes");
+  assert.ok(listed);
+  assert.equal(listed.description, "Draft release notes: summarize PRs & commits");
+  assert.equal(listed.userOnly, true);
+
+  // Duplicate name is rejected.
+  await assert.rejects(() => call("skills.create", { name: "release-notes", description: "dup" }), /already exists/);
+
+  // Add a companion file inside the skill directory and verify skills.read returns it.
+  const skillDir = path.join(process.env.PI_CODING_AGENT_DIR!, "skills", "release-notes");
+  fs.mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(skillDir, "scripts", "gen.sh"), "#!/bin/sh\necho hi\n");
+
+  const detail = await call("skills.read", { name: "release-notes" });
+  assert.equal(detail.name, "release-notes");
+  assert.equal(detail.editable, true);
+  assert.equal(detail.userOnly, true);
+  assert.match(detail.body, /Group changes by area\./);
+  assert.deepEqual(detail.files, ["scripts/gen.sh"]);
+
+  // Save updated SKILL.md (and reject frontmatter missing description).
+  await assert.rejects(() => call("skills.save", { name: "release-notes", raw: "---\nname: release-notes\n---\nbody\n" }), /non-empty description/);
+  const updatedRaw = "---\nname: release-notes\ndescription: Updated release summary\n---\n\nUpdated instructions.\n";
+  const saved = await call("skills.save", { name: "release-notes", raw: updatedRaw });
+  assert.equal(saved.name, "release-notes");
+  const afterSave = saved.state.skills.find((s: any) => s.name === "release-notes");
+  assert.equal(afterSave.description, "Updated release summary");
+  assert.equal(afterSave.userOnly, undefined);
+
+  // Reload picks up external edits.
+  fs.writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: release-notes\ndescription: External edit\n---\n\nEdited on disk.\n");
+  const reloaded = await call("skills.reload");
+  assert.equal(reloaded.skills.find((s: any) => s.name === "release-notes")?.description, "External edit");
+
+  // Create a project-scoped skill (project is already trusted from earlier test).
+  const projCreated = await call("skills.create", {
+    name: "repo-check",
+    scope: "project",
+    description: "Run repository checks",
+    body: "Run tests before pushing.",
+  });
+  assert.equal(projCreated.state.skills.find((s: any) => s.name === "repo-check")?.scope, "project");
+
+  // Delete both created skills and verify removal from disk and state.
+  const afterDel1 = await call("skills.delete", { name: "release-notes" });
+  assert.equal(afterDel1.skills.find((s: any) => s.name === "release-notes"), undefined);
+  assert.equal(fs.existsSync(skillDir), false);
+
+  const afterDel2 = await call("skills.delete", { name: "repo-check" });
+  assert.equal(afterDel2.skills.find((s: any) => s.name === "repo-check"), undefined);
+});

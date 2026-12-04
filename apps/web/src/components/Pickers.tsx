@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { MODE_INFO, MODE_ORDER, applyState, act, compact, loadModels, openSettings, setMode, ui } from "../actions";
-import { app, useApp } from "../store";
+import { app, toast, useApp } from "../store";
 import type { ModelsList, Mode, Project, State } from "../types";
+import { call } from "../transport";
 import { cx, fmtTokens } from "../util";
 import { Popover, askConfirm } from "./common";
 import { ApprovalChip, OrbitalSpinner } from "./Status";
@@ -231,14 +232,30 @@ export function FolderButton() {
   const cur = projects.find((p) => p.id === activeId);
   return (
     <>
-      <button className="folder-btn" title={cur ? cur.path : "Open a project folder"} aria-haspopup="listbox" aria-expanded={!!anchor} onClick={(e) => setAnchor((a) => (a ? null : e.currentTarget))}>
-        <Icon name="folder" />
-        <span className="nm">{cur ? cur.name : "Choose folder"}</span>
+      <button
+        className="folder-btn"
+        title={cur ? (cur.scratch ? "Chatting without a project folder" : cur.path) : "Open a project folder"}
+        aria-haspopup="listbox"
+        aria-expanded={!!anchor}
+        onClick={(e) => setAnchor((a) => (a ? null : e.currentTarget))}
+      >
+        <Icon name={cur?.scratch ? "spark" : "folder"} />
+        <span className="nm">{cur ? (cur.scratch ? "No folder" : cur.name) : "Choose folder"}</span>
         <Icon name="chevdown" className="chev" />
       </button>
       {anchor && <FolderPopover anchor={anchor} projects={projects} activeId={activeId} status={status} onClose={() => setAnchor(null)} />}
     </>
   );
+}
+
+async function openNoFolder() {
+  try {
+    const rec = await call<Project>("projects.openScratch");
+    await app.refreshProjects();
+    if (rec?.id) app.activate(rec.id);
+  } catch (e: any) {
+    toast(e?.message ?? String(e));
+  }
 }
 
 function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor: HTMLElement; projects: Project[]; activeId: string | null; status: Record<string, { busy: boolean; approvals: number }>; onClose: () => void }) {
@@ -250,16 +267,23 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
   useEffect(() => {
     listEl.current?.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
   }, [sel]);
-  const items = useMemo(() => {
-    const q = f.trim().toLowerCase();
-    return projects.filter((p) => !q || `${p.name} ${p.path}`.toLowerCase().includes(q));
-  }, [projects, f]);
-  // The last row is "Open folder…".
-  const count = items.length + 1;
+  const scratchProj = useMemo(() => projects.find((p) => p.scratch), [projects]);
+  const isScratchActive = !!scratchProj && scratchProj.id === activeId;
+  const q = f.trim().toLowerCase();
+  const showNoFolder = !q || "no folder scratch general chat".includes(q);
+  const items = useMemo(
+    () => projects.filter((p) => !p.scratch && (!q || `${p.name} ${p.path}`.toLowerCase().includes(q))),
+    [projects, q],
+  );
+  // Ordering: optional "No folder" (index 0), then matching folders, then "Open a folder".
+  const offset = showNoFolder ? 1 : 0;
+  const openIdx = offset + items.length;
+  const count = openIdx + 1;
   const pick = (i: number) => {
     onClose();
-    if (i >= items.length) void openFolder();
-    else app.activate(items[i].id);
+    if (showNoFolder && i === 0) void openNoFolder();
+    else if (i >= openIdx) void openFolder();
+    else app.activate(items[i - offset].id);
   };
   const onNavKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") (e.preventDefault(), setSel((s) => Math.min(s + 1, count - 1)));
@@ -280,42 +304,69 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
         />
       </div>
       <div className="pop-list" ref={listEl} role="listbox" aria-label="Project folders">
-        {items.length > 0 && <div className="pop-h">Recent</div>}
-        {f && !items.length && <div className="sb-empty">No folders match</div>}
-        {items.map((p, i) => (
-          <div key={p.id} className="pop-folder-row">
-            <button role="option" aria-selected={p.id === activeId} className={cx("pop-i folder-i", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => pick(i)} title={p.path}>
-              <span className="folder-txt">
-                <span className="txt">{p.name}</span>
-                <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
-              </span>
-              {status[p.id]?.approvals ? <ApprovalChip count={status[p.id].approvals} /> : status[p.id]?.busy ? <OrbitalSpinner size="sm" label="Working" /> : null}
-              {p.id === activeId && <Icon name="check" className="ck" />}
-            </button>
+        {showNoFolder && (
+          <>
             <button
-              className="icon-btn xs pop-folder-rm"
-              title={`Remove ${p.name} from Tandem`}
-              aria-label={`Remove ${p.name}`}
-              onClick={async (e) => {
-                e.stopPropagation();
-                const ok = await askConfirm({
-                  title: `Remove ${p.name}?`,
-                  body: "This removes the folder from Tandem’s list. Your files and sessions on disk are not deleted.",
-                  confirmLabel: "Remove folder",
-                  tone: "danger",
-                  icon: "trash",
-                });
-                if (!ok) return;
-                const list = await act<Project[]>("projects.remove", { id: p.id });
-                if (list) app.setProjects(list);
-              }}
+              role="option"
+              aria-selected={isScratchActive}
+              className={cx("pop-i folder-i no-folder-i", sel === 0 && "sel")}
+              onMouseEnter={() => setSel(0)}
+              onClick={() => pick(0)}
             >
-              <Icon name="x" />
+              <Icon name="spark" className="nf-ic" />
+              <span className="folder-txt">
+                <span className="txt">No folder</span>
+                <span className="path">Chat without a project folder</span>
+              </span>
+              {scratchProj && status[scratchProj.id]?.approvals ? (
+                <ApprovalChip count={status[scratchProj.id].approvals} />
+              ) : scratchProj && status[scratchProj.id]?.busy ? (
+                <OrbitalSpinner size="sm" label="Working" />
+              ) : null}
+              {isScratchActive && <Icon name="check" className="ck" />}
             </button>
-          </div>
-        ))}
+            {items.length > 0 && <div className="pop-div" />}
+          </>
+        )}
+        {items.length > 0 && <div className="pop-h">Recent</div>}
+        {f && !items.length && !showNoFolder && <div className="sb-empty">No folders match</div>}
+        {items.map((p, idx) => {
+          const i = idx + offset;
+          return (
+            <div key={p.id} className="pop-folder-row">
+              <button role="option" aria-selected={p.id === activeId} className={cx("pop-i folder-i", i === sel && "sel")} onMouseEnter={() => setSel(i)} onClick={() => pick(i)} title={p.path}>
+                <span className="folder-txt">
+                  <span className="txt">{p.name}</span>
+                  <span className="path">{"\u200e" + home(p.path) + "\u200e"}</span>
+                </span>
+                {status[p.id]?.approvals ? <ApprovalChip count={status[p.id].approvals} /> : status[p.id]?.busy ? <OrbitalSpinner size="sm" label="Working" /> : null}
+                {p.id === activeId && <Icon name="check" className="ck" />}
+              </button>
+              <button
+                className="icon-btn xs pop-folder-rm"
+                title={`Remove ${p.name} from Tandem`}
+                aria-label={`Remove ${p.name}`}
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  const ok = await askConfirm({
+                    title: `Remove ${p.name}?`,
+                    body: "This removes the folder from Tandem’s list. Your files and sessions on disk are not deleted.",
+                    confirmLabel: "Remove folder",
+                    tone: "danger",
+                    icon: "trash",
+                  });
+                  if (!ok) return;
+                  const list = await act<Project[]>("projects.remove", { id: p.id });
+                  if (list) app.setProjects(list);
+                }}
+              >
+                <Icon name="x" />
+              </button>
+            </div>
+          );
+        })}
         <div className="pop-div" />
-        <button className={cx("pop-i", sel === items.length && "sel")} onMouseEnter={() => setSel(items.length)} onClick={() => pick(items.length)}>
+        <button className={cx("pop-i", sel === openIdx && "sel")} onMouseEnter={() => setSel(openIdx)} onClick={() => pick(openIdx)}>
           <Icon name="folderPlus" />
           <span className="txt">Open a folder</span>
         </button>

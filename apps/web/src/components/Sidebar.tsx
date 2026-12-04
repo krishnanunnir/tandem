@@ -41,7 +41,7 @@ async function fetchProjectSessions(pid: string, query?: string): Promise<ProjSe
   return { list, archived };
 }
 
-const TONES = ["indigo", "rose", "sage", "amber", "teal"] as const;
+const TONES = ["indigo", "rose", "emerald", "amber", "teal", "violet", "coral", "sky"] as const;
 type Tone = (typeof TONES)[number];
 
 /** Deterministic 2-letter folder monogram ("Harness" -> "HS", "my-project" -> "MP", "nova" -> "NA"). */
@@ -54,10 +54,39 @@ function folderCode(name: string): string {
   return (clean[0] + clean[clean.length - 1]).toUpperCase();
 }
 
-function folderTone(key: string): Tone {
+function hashKey(key: string): number {
   let h = 0;
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return TONES[h % TONES.length];
+  return h;
+}
+
+function folderTone(key: string): Tone {
+  return TONES[hashKey(key) % TONES.length];
+}
+
+/** Assign collision-free tones across open projects so distinct repos never share a color (up to 8). */
+function assignProjectTones(projects: Project[]): Map<string, Tone | "scratch"> {
+  const map = new Map<string, Tone | "scratch">();
+  const used = new Set<Tone>();
+  const sorted = [...projects].sort((a, b) => a.id.localeCompare(b.id));
+  for (const p of sorted) {
+    if (p.scratch) {
+      map.set(p.id, "scratch");
+      continue;
+    }
+    const start = hashKey(p.id || p.name) % TONES.length;
+    let chosen: Tone = TONES[start];
+    for (let step = 0; step < TONES.length; step++) {
+      const candidate = TONES[(start + step) % TONES.length];
+      if (!used.has(candidate)) {
+        chosen = candidate;
+        used.add(candidate);
+        break;
+      }
+    }
+    map.set(p.id, chosen);
+  }
+  return map;
 }
 
 function fmtRelTime(ts?: number): string {
@@ -98,11 +127,13 @@ interface UnifiedRow {
 
 const ThreadCard = memo(function ThreadCard({
   row,
+  tone,
   workingSince,
   onOpen,
   onFlag,
 }: {
   row: UnifiedRow;
+  tone: Tone | "scratch";
   workingSince?: number;
   onOpen: (pid: string, path: string) => void;
   onFlag: (pid: string, path: string, f: { pinned?: boolean; archived?: boolean }) => void;
@@ -112,11 +143,17 @@ const ThreadCard = memo(function ThreadCard({
   const { pid, project, s, liveName, active, busy, approvals, interrupted, childId, settled } = row;
   const shownTitle = (liveName || s.title || "New session").replace(/^\s*↳\s*/, "");
   const code = folderCode(project.name);
-  const tone = folderTone(project.id || project.name);
+  const label = project.scratch ? "No folder" : project.name;
+  const badge = (
+    <span className="p-chip">
+      <span className="p-tag">{project.scratch ? <Icon name="spark" className="p-tag-ic" /> : code}</span>
+      <span className="p-name">{label}</span>
+    </span>
+  );
 
   return (
     <div
-      className={cx("sb-row", "t-wrap", active && "active")}
+      className={cx("sb-row", "t-wrap", `pt-${tone}`, active && "active")}
       onContextMenu={(e) => {
         const more = e.currentTarget.querySelector<HTMLElement>(".row-more");
         if (!more) return;
@@ -126,10 +163,7 @@ const ThreadCard = memo(function ThreadCard({
     >
       {editing ? (
         <div className="t-edit-wrap">
-          <div className="t-meta">
-            <span className={cx("p-tag", tone)}>{code}</span>
-            <span className="p-name">{project.name}</span>
-          </div>
+          <div className="t-meta">{badge}</div>
           <TitleInput
             className="sb-rename"
             initial={liveName || s.name || ""}
@@ -148,11 +182,10 @@ const ThreadCard = memo(function ThreadCard({
             if (e.detail <= 1) onOpen(pid, s.path);
           }}
           onDoubleClick={() => setEditing(true)}
-          title={`${project.name} · ${shownTitle}\nDouble-click to rename`}
+          title={`${label} · ${shownTitle}\nDouble-click to rename`}
         >
           <div className="t-meta">
-            <span className={cx("p-tag", tone)}>{code}</span>
-            <span className="p-name">{project.name}</span>
+            {badge}
             {s.pinned && <Icon name="pin" className="t-pin" />}
             <span className="t-right">
               {approvals > 0 ? (
@@ -315,6 +348,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   const projectActive = app.projectOf(activeId);
   const ownActive = useProjectMeta(projectActive);
   const [query, setQuery] = useState("");
+  const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [workingOpen, setWorkingOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
   const [pending, setPending] = useState<{ pid: string; path: string } | null>(null);
@@ -372,6 +406,21 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
   }, [query]);
 
   const trackedProjects = useMemo(() => projects.slice(0, 12), [projects]);
+  const projectTones = useMemo(() => assignProjectTones(trackedProjects), [trackedProjects]);
+  const toneOf = useCallback((p: Project) => projectTones.get(p.id) ?? folderTone(p.id || p.name), [projectTones]);
+
+  // Projects that currently have at least one session in the feed (for the quick project filter strip).
+  const filterProjects = useMemo(() => {
+    return trackedProjects.filter((p) => {
+      const data = byProj[p.id];
+      if (!data) return false;
+      return data.list.some((s) => s.messages > 0) || data.archived.some((s) => s.messages > 0);
+    });
+  }, [trackedProjects, byProj]);
+
+  useEffect(() => {
+    if (projectFilter && !filterProjects.some((p) => p.id === projectFilter)) setProjectFilter(null);
+  }, [projectFilter, filterProjects]);
 
   const { activeFeed, workingFeed, settledFeed, startingRow } = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -381,6 +430,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     const settledFeed: UnifiedRow[] = [];
 
     for (const p of trackedProjects) {
+      if (projectFilter && p.id !== projectFilter) continue;
       const data = byProj[p.id];
       if (!data) continue;
       const psSnap = app.project(p.id).getSnapshot();
@@ -456,7 +506,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
 
     // Draft row for a brand-new session before its transcript file lands on disk.
     let startingRow: { project: Project; title: string; busy: boolean } | null = null;
-    if (!q && !opening && view.firstUserText && projectActive && (!cur || !seenPaths.has(cur))) {
+    if (!q && !opening && view.firstUserText && projectActive && (!projectFilter || projectFilter === projectActive) && (!cur || !seenPaths.has(cur))) {
       const proj = projects.find((x) => x.id === projectActive);
       if (proj) {
         startingRow = {
@@ -468,7 +518,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
     }
 
     return { activeFeed, workingFeed, settledFeed, startingRow };
-  }, [trackedProjects, byProj, query, projectActive, ownActive, status, children, activePath, view, opening, pending, cur, projects]);
+  }, [trackedProjects, byProj, query, projectFilter, projectActive, ownActive, status, children, activePath, view, opening, pending, cur, projects]);
 
   const isNewSession = view.loaded && !view.hasItems && !view.busy && !startingRow && !opening;
 
@@ -530,15 +580,45 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
         </button>
       </div>
 
+      {filterProjects.length > 1 && (
+        <div className="sb-pbar" role="tablist" aria-label="Filter by project">
+          <button
+            role="tab"
+            aria-selected={!projectFilter}
+            className={cx("sb-ppill", !projectFilter && "on")}
+            onClick={() => setProjectFilter(null)}
+          >
+            All
+          </button>
+          {filterProjects.map((p) => {
+            const tone = toneOf(p);
+            const on = projectFilter === p.id;
+            return (
+              <button
+                key={p.id}
+                role="tab"
+                aria-selected={on}
+                className={cx("sb-ppill", `pt-${tone}`, on && "on")}
+                title={p.path}
+                onClick={() => setProjectFilter(on ? null : p.id)}
+              >
+                <span className="sb-pdot" aria-hidden="true" />
+                <span className="sb-pname">{p.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="sb-feed">
         {startingRow && (
-          <div className="sb-row t-wrap active">
+          <div className={cx("sb-row", "t-wrap", `pt-${toneOf(startingRow.project)}`, "active")}>
             <div className="sb-session t-card active">
               <div className="t-meta">
-                <span className={cx("p-tag", folderTone(startingRow.project.id || startingRow.project.name))}>
-                  {folderCode(startingRow.project.name)}
+                <span className="p-chip">
+                  <span className="p-tag">{startingRow.project.scratch ? <Icon name="spark" className="p-tag-ic" /> : folderCode(startingRow.project.name)}</span>
+                  <span className="p-name">{startingRow.project.scratch ? "No folder" : startingRow.project.name}</span>
                 </span>
-                <span className="p-name">{startingRow.project.name}</span>
                 <span className="t-right">
                   {startingRow.busy ? <WorkingTimer since={Date.now()} /> : <span className="t-time mono">now</span>}
                 </span>
@@ -551,6 +631,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
           <ThreadCard
             key={row.s.path}
             row={row}
+            tone={toneOf(row.project)}
             workingSince={workingSinceRef.current.get(row.s.path)}
             onOpen={onOpen}
             onFlag={onFlag}
@@ -586,6 +667,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
                     <ThreadCard
                       key={row.s.path}
                       row={row}
+                      tone={toneOf(row.project)}
                       workingSince={workingSinceRef.current.get(row.s.path)}
                       onOpen={onOpen}
                       onFlag={onFlag}
@@ -609,6 +691,7 @@ export function Sidebar({ view, onCollapse }: { view: ProjectView; onCollapse: (
                     <ThreadCard
                       key={row.s.path}
                       row={row}
+                      tone={toneOf(row.project)}
                       onOpen={onOpen}
                       onFlag={onFlag}
                     />

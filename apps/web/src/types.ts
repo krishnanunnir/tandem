@@ -13,6 +13,7 @@ export interface Project {
   path: string;
   name: string;
   pinned?: boolean;
+  scratch?: boolean;
   lastOpened: number;
   open?: boolean;
 }
@@ -29,6 +30,7 @@ export interface State {
   projectId?: string;
   cwd: string;
   project: string;
+  scratch?: boolean;
   branch?: string;
   sessionId?: string;
   sessionFile?: string;

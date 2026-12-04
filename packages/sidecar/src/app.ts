@@ -117,6 +117,27 @@ export class App {
     return rec;
   }
 
+  /** Open the built-in folderless chat workspace ("No folder"). */
+  async openScratch(): Promise<ProjectRecord> {
+    const dir = path.join(path.dirname(this.store.file), "scratch");
+    fs.mkdirSync(dir, { recursive: true });
+    const id = "scratch";
+    let rec = this.store.data.projects.find((p) => p.id === id || p.scratch);
+    if (!rec) {
+      rec = { id, path: dir, name: "No folder", scratch: true, lastOpened: Date.now() };
+      this.store.data.projects.push(rec);
+    } else {
+      rec.path = dir;
+      rec.name = "No folder";
+      rec.scratch = true;
+      rec.lastOpened = Date.now();
+    }
+    this.store.save();
+    await this.host(rec.id);
+    this.emit({ t: "projects", projects: this.projects() });
+    return rec;
+  }
+
   removeProject(id: string) {
     this.store.data.projects = this.store.data.projects.filter((p) => p.id !== id);
     this.store.save();
@@ -142,7 +163,7 @@ export class App {
     if (live) return live;
     const rec = id ? this.store.data.projects.find((p) => p.id === id) : this.projects()[0];
     if (!rec) return Promise.reject(new ApiError("not_found", id ? `unknown project ${id}` : "no project open"));
-    return this.hosts.get(rec.id) ?? this.startHost(rec.id, rec.path, { trustProject: (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec.id) });
+    return this.hosts.get(rec.id) ?? this.startHost(rec.id, rec.path, { scratch: !!rec.scratch, trustProject: !rec.scratch && (this.opts.trustPaths ?? []).some((t) => projectId(t) === rec.id) });
   }
 
   /** Start a Host (a project, or a child session) whose events are forwarded tagged with its id. */

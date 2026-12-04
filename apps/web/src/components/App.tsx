@@ -216,7 +216,7 @@ export function App() {
             <div className="dock" ref={dockRef}>
               <div className="dock-inner">
                 <Composer view={view} />
-                {empty && !!view.state?.model && <Suggestions key={`${view.id}:${view.epoch}`} />}
+                {empty && !!view.state?.model && <Suggestions key={`${view.id}:${view.epoch}`} scratch={!!view.state?.scratch} />}
               </div>
             </div>
           )}

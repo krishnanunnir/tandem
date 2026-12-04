@@ -5,8 +5,8 @@ import { toast } from "../store";
 import type { ProjectView } from "../store";
 import { parsePatch } from "../diff";
 import { DiffView } from "../components/Tools";
-import { Empty, askConfirm } from "../components/common";
-import { cx } from "../util";
+import { askConfirm } from "../components/common";
+import { MOD, cx } from "../util";
 
 interface GitFile {
   path: string;
@@ -16,6 +16,7 @@ interface GitFile {
   removed?: number;
 }
 interface GitStatus {
+  repo?: boolean;
   branch: string;
   ahead?: number;
   behind?: number;
@@ -33,8 +34,10 @@ export default function Changes({ view }: { view: ProjectView }) {
   const [patch, setPatch] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
+    setRefreshing(true);
     try {
       const s = await pcall<GitStatus>("git.status");
       setStatus(s);
@@ -42,6 +45,8 @@ export default function Changes({ view }: { view: ProjectView }) {
     } catch (e: any) {
       setStatus(null);
       setError(e.message);
+    } finally {
+      setRefreshing(false);
     }
   }, [view.id]);
 
@@ -54,7 +59,7 @@ export default function Changes({ view }: { view: ProjectView }) {
 
   // Refresh when the project, branch, or turn state changes.
   useEffect(() => {
-    load();
+    void load();
   }, [load, view.busy, view.sessionsVersion, view.state?.branch]);
 
   useEffect(() => {
@@ -90,11 +95,77 @@ export default function Changes({ view }: { view: ProjectView }) {
 
   const lines = useMemo(() => (patch ? parsePatch(patch) : []), [patch]);
 
-  if (error) return <Empty icon="git" title={/not a git repository/i.test(error) ? "Not a git repository" : "Git status unavailable"}>{error}</Empty>;
-  if (!status) return <div className="wp-empty">Loading…</div>;
+  if (view.state?.scratch) {
+    return (
+      <div className="changes">
+        <div className="ch-empty">
+          <span className="ch-empty-ic">
+            <Icon name="git" />
+          </span>
+          <div className="ch-empty-t">No folder attached</div>
+          <div className="ch-empty-d">Switch to a project folder to inspect git changes, diffs, and commits.</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="changes">
+        <div className="ch-empty">
+          <span className="ch-empty-ic">
+            <Icon name="git" />
+          </span>
+          <div className="ch-empty-t">{/not a git repository/i.test(error) ? "Not a git repository" : "Git status unavailable"}</div>
+          <div className="ch-empty-d">{error}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!status) {
+    return (
+      <div className="changes">
+        <div className="ch-empty">
+          <div className="ch-empty-d">Loading changes…</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (status.repo === false) {
+    return (
+      <div className="changes">
+        <div className="ch-empty">
+          <span className="ch-empty-ic">
+            <Icon name="git" />
+          </span>
+          <div className="ch-empty-t">Not a git repository</div>
+          <div className="ch-empty-d">Initialize git in this folder to track file changes, view diffs, and commit from here.</div>
+        </div>
+      </div>
+    );
+  }
 
   const staged = status.files.filter((f) => f.index && f.index !== " " && f.index !== "?");
   const unstaged = status.files.filter((f) => f.worktree && f.worktree !== " ");
+  const totalAdded = status.files.reduce((sum, f) => sum + (f.added ?? 0), 0);
+  const totalRemoved = status.files.reduce((sum, f) => sum + (f.removed ?? 0), 0);
+  const branchLabel = status.branch && status.branch !== "(detached)" ? status.branch : "HEAD (detached)";
+
+  const commit = async () => {
+    if (!msg.trim() || !staged.length || busy) return;
+    setBusy(true);
+    try {
+      setStatus(await pcall<GitStatus>("git.commit", { message: msg.trim() }));
+      setMsg("");
+      setSel(null);
+      toast("Committed");
+    } catch (e: any) {
+      toast(e.message);
+    }
+    setBusy(false);
+  };
 
   const row = (f: GitFile, isStaged: boolean) => {
     const code = isStaged ? f.index : f.worktree;
@@ -136,97 +207,137 @@ export default function Changes({ view }: { view: ProjectView }) {
 
   return (
     <div className="changes">
-      <div className="wp-head">
-        <span className="chip">
+      <div className="wp-head ch-head">
+        <span className="ch-branch">
           <Icon name="branch" />
-          <span className="mono">{status.branch || "detached"}</span>
-          {!!status.ahead && <span className="faint">↑{status.ahead}</span>}
-          {!!status.behind && <span className="faint">↓{status.behind}</span>}
+          <span className="mono">{branchLabel}</span>
+          {!!status.ahead && <span className="ch-sync mono">↑{status.ahead}</span>}
+          {!!status.behind && <span className="ch-sync mono">↓{status.behind}</span>}
         </span>
         <div className="grow" />
-        <button className="icon-btn sm" title="Refresh" onClick={load}>
+        {(totalAdded > 0 || totalRemoved > 0) && (
+          <span className="ch-totals mono">
+            {totalAdded > 0 && <span className="add">+{totalAdded}</span>}
+            {totalRemoved > 0 && <span className="del">−{totalRemoved}</span>}
+          </span>
+        )}
+        <button className={cx("icon-btn sm", refreshing && "sk-spin")} title="Refresh" aria-label="Refresh git status" onClick={load}>
           <Icon name="refresh" />
         </button>
       </div>
+
       {!status.files.length ? (
-        <Empty icon="check" title="No changes">The working tree is clean.</Empty>
-      ) : (
-        <div className="ch-lists">
-          {staged.length > 0 && (
-            <div className="ch-group">
-              <div className="ch-gh">
-                Staged <span className="faint">{staged.length}</span>
-                <button className="link" disabled={busy} onClick={() => run("git.unstage", status.more ? ["."] : staged.map((f) => f.path))}>
-                  Unstage all
-                </button>
-              </div>
-              {staged.map((f) => row(f, true))}
-            </div>
-          )}
-          {unstaged.length > 0 && (
-            <div className="ch-group">
-              <div className="ch-gh">
-                Changes <span className="faint">{unstaged.length}</span>
-                <button className="link" disabled={busy} onClick={() => run("git.stage", status.more ? ["."] : unstaged.map((f) => f.path))}>
-                  Stage all
-                </button>
-              </div>
-              {unstaged.map((f) => row(f, false))}
-            </div>
-          )}
-          {!!status.more && <div className="wp-empty">+{status.more} more files not listed</div>}
-          {sel && (
-            <div className="ch-diff tool-out">
-              <div className="lbl">
-                <span>
-                  {sel.path}
-                  {sel.staged ? " (staged)" : ""}
-                </span>
-                <button className="icon-btn xs" onClick={() => setSel(null)} title="Close diff">
-                  <Icon name="x" />
-                </button>
-              </div>
-              {patch === null ? (
-                <div className="wp-empty">Loading diff…</div>
-              ) : lines.length ? (
-                <DiffView lines={lines} />
-              ) : (
-                <div className="wp-empty">No textual diff (binary or untracked file).</div>
-              )}
-            </div>
-          )}
+        <div className="ch-empty">
+          <span className="ch-empty-ic ok">
+            <Icon name="check" />
+          </span>
+          <div className="ch-empty-t">Working tree clean</div>
+          <div className="ch-empty-d">
+            {status.branch && status.branch !== "(detached)" ? (
+              <>
+                No uncommitted changes on <code className="mono">{status.branch}</code>.
+              </>
+            ) : (
+              "No uncommitted changes."
+            )}
+          </div>
         </div>
+      ) : (
+        <>
+          <div className="ch-lists">
+            {staged.length > 0 && (
+              <div className="ch-group">
+                <div className="ch-gh">
+                  <span>Staged</span>
+                  <span className="ch-gcnt mono">{staged.length}</span>
+                  <button className="link" disabled={busy} onClick={() => run("git.unstage", status.more ? ["."] : staged.map((f) => f.path))}>
+                    Unstage all
+                  </button>
+                </div>
+                <div className="ch-card">{staged.map((f) => row(f, true))}</div>
+              </div>
+            )}
+            {unstaged.length > 0 && (
+              <div className="ch-group">
+                <div className="ch-gh">
+                  <span>Changes</span>
+                  <span className="ch-gcnt mono">{unstaged.length}</span>
+                  <button className="link" disabled={busy} onClick={() => run("git.stage", status.more ? ["."] : unstaged.map((f) => f.path))}>
+                    Stage all
+                  </button>
+                </div>
+                <div className="ch-card">{unstaged.map((f) => row(f, false))}</div>
+              </div>
+            )}
+            {!!status.more && <div className="wp-empty small">+{status.more} more files not listed</div>}
+            {sel && (
+              <div className="ch-diff tool-out">
+                <div className="lbl">
+                  <span>
+                    {sel.path}
+                    {sel.staged ? " (staged)" : ""}
+                  </span>
+                  <button className="icon-btn xs" onClick={() => setSel(null)} title="Close diff">
+                    <Icon name="x" />
+                  </button>
+                </div>
+                {patch === null ? (
+                  <div className="wp-empty">Loading diff…</div>
+                ) : lines.length ? (
+                  <DiffView lines={lines} />
+                ) : (
+                  <div className="wp-empty">No textual diff (binary or untracked file).</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="commit-box">
+            <div className="commit-card">
+              <textarea
+                rows={2}
+                placeholder={staged.length ? "Write a commit message…" : "Stage changes to commit…"}
+                value={msg}
+                onChange={(e) => setMsg(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    void commit();
+                  }
+                }}
+              />
+              <div className="commit-foot">
+                <div className="commit-hint">
+                  {staged.length > 0 ? (
+                    <>
+                      <span>{staged.length} staged</span>
+                      <span className="faint">·</span>
+                      <span className="mono faint">{MOD}↵</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Nothing staged</span>
+                      {unstaged.length > 0 && (
+                        <button
+                          type="button"
+                          className="link"
+                          disabled={busy}
+                          onClick={() => run("git.stage", status.more ? ["."] : unstaged.map((f) => f.path))}
+                        >
+                          Stage all
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                <button className="btn-sm primary" disabled={!msg.trim() || !staged.length || busy} onClick={commit}>
+                  Commit
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
       )}
-      <div className="commit-box">
-        <textarea
-          className="input"
-          rows={2}
-          placeholder={staged.length ? `Commit message (${staged.length} staged)` : "Stage changes to commit"}
-          value={msg}
-          onChange={(e) => setMsg(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.currentTarget.nextElementSibling as HTMLButtonElement)?.click();
-          }}
-        />
-        <button
-          className="btn primary"
-          disabled={!msg.trim() || !staged.length || busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              setStatus(await pcall<GitStatus>("git.commit", { message: msg.trim() }));
-              setMsg("");
-              setSel(null);
-              toast("Committed");
-            } catch (e: any) {
-              toast(e.message);
-            }
-            setBusy(false);
-          }}
-        >
-          Commit
-        </button>
-      </div>
     </div>
   );
 }

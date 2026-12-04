@@ -83,6 +83,7 @@ const methods: Record<string, Handler> = {
     if (!path.isAbsolute(dir)) throw new ApiError("bad_request", "path must be absolute");
     return app.openProject(dir);
   },
+  "projects.openScratch": (_p, app) => app.openScratch(),
   "projects.remove": (p, app) => (app.removeProject(str(p.id, "id", 64)), app.projects()),
   "projects.pin": (p, app) => (app.pinProject(str(p.id, "id", 64), !!p.pinned), app.projects()),
   "settings.get": (_p, app) => publicSettings(app),

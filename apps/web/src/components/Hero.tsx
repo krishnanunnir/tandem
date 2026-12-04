@@ -7,13 +7,14 @@ import { MOD } from "../util";
 export function Hero({ state }: { state: State | null }) {
   const noModel = state && !state.model;
   const project = state?.project;
+  const scratch = !!state?.scratch;
 
   return (
     <div className="hero">
       <span className="mark-badge">
         <Icon name="spark" className="spark" />
       </span>
-      <h1>{project ? `What’s next in ${project}?` : "What are we building?"}</h1>
+      <h1>{scratch ? "What can I help with?" : project ? `What’s next in ${project}?` : "What are we building?"}</h1>
       {noModel ? (
         <>
           <p>Connect a model to get started.</p>
@@ -23,7 +24,7 @@ export function Hero({ state }: { state: State | null }) {
             </button>
           </p>
         </>
-      ) : state?.branch ? (
+      ) : !scratch && state?.branch ? (
         <div className="hero-ctx">
           <span className="hero-pill mono" title={state.cwd}>
             <span className="hero-dot" />
@@ -42,11 +43,19 @@ const SUGGEST: [string, string, string][] = [
   ["4", "Plan a feature", "/plan "],
 ];
 
-export function Suggestions() {
+const SCRATCH_SUGGEST: [string, string, string][] = [
+  ["1", "Brainstorm ideas", "Help me brainstorm approaches and tradeoffs for "],
+  ["2", "Explain a concept", "Explain how this works clearly with concrete examples: "],
+  ["3", "Draft a document", "Help me write a clear, concise draft for "],
+  ["4", "Plan something", "/plan "],
+];
+
+export function Suggestions({ scratch = false }: { scratch?: boolean }) {
+  const items = scratch ? SCRATCH_SUGGEST : SUGGEST;
   return (
     <div className="suggest-slot">
       <div className="suggest">
-        {SUGGEST.map(([key, label, text]) => (
+        {items.map(([key, label, text]) => (
           <button
             key={label}
             className="suggest-pill"
@@ -64,7 +73,15 @@ export function Suggestions() {
         ))}
       </div>
       <div className="hero-hints">
-        <span className="mono">/</span> commands · <span className="mono">@</span> files · <span className="mono">!</span> shell · <span className="mono">{MOD}K</span> palette
+        {scratch ? (
+          <>
+            <span className="mono">/</span> commands · <span className="mono">{MOD}K</span> palette
+          </>
+        ) : (
+          <>
+            <span className="mono">/</span> commands · <span className="mono">@</span> files · <span className="mono">!</span> shell · <span className="mono">{MOD}K</span> palette
+          </>
+        )}
       </div>
     </div>
   );
