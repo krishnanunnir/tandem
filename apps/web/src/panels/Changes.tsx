@@ -5,7 +5,7 @@ import { toast } from "../store";
 import type { ProjectView } from "../store";
 import { parsePatch } from "../diff";
 import { DiffView } from "../components/Tools";
-import { Empty } from "../components/common";
+import { Empty, askConfirm } from "../components/common";
 import { cx } from "../util";
 
 interface GitFile {
@@ -69,7 +69,16 @@ export default function Changes({ view }: { view: ProjectView }) {
   }, [view.id, sel, status]);
 
   const run = async (method: string, paths: string[], confirmText?: string) => {
-    if (confirmText && !confirm(confirmText)) return;
+    if (confirmText) {
+      const ok = await askConfirm({
+        title: "Discard changes?",
+        body: confirmText,
+        confirmLabel: "Discard",
+        tone: "danger",
+        icon: "undo",
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
       setStatus(await pcall<GitStatus>(method, { paths }));

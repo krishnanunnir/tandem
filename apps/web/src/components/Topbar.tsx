@@ -347,7 +347,7 @@ export function Topbar({ view, onSidebar, onPanel, panelOpen }: { view: ProjectV
           <span className="hide-sm">Changes</span>
           {dirtyCount > 0 && <span className="cnt mono">{dirtyCount > 99 ? "99+" : dirtyCount}</span>}
         </button>
-        <button ref={forkBtn} className="icon-btn" title="Rewind & branch from an earlier message" aria-label="Rewind" onClick={(e) => setFork(e.currentTarget)}>
+        <button ref={forkBtn} className="icon-btn" title="Rewind & branch from an earlier message" aria-label="Rewind" onClick={(e) => setFork((f) => (f ? null : e.currentTarget))}>
           <Icon name="fork" />
         </button>
         <button className="icon-btn" title={theme === "dark" ? "Light mode" : "Dark mode"} aria-label="Toggle theme" onClick={toggleTheme}>

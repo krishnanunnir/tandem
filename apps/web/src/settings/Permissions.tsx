@@ -26,8 +26,8 @@ export function PermissionsPane({ view }: { view: ProjectView }) {
         <button
           key={m}
           className={cx("mode-card", st?.mode === m && "on")}
-          onClick={() => {
-            if (m === "bypass" && !confirmBypass()) return;
+          onClick={async () => {
+            if (m === "bypass" && !(await confirmBypass())) return;
             setMode(m, false);
           }}
         >

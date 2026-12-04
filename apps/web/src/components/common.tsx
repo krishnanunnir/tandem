@@ -123,6 +123,64 @@ export function TextModal({ title, text, onClose }: { title: string; text: strin
   );
 }
 
+export interface ConfirmOptions {
+  title: string;
+  body?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "default" | "warn" | "danger";
+  icon?: string;
+}
+
+/** In-app confirmation modal replacing native window.confirm() dialogs. */
+export function askConfirm(input: ConfirmOptions | string): Promise<boolean> {
+  const opts: ConfirmOptions = typeof input === "string" ? { title: input } : input;
+  const tone = opts.tone ?? "default";
+  const icon = opts.icon ?? (tone === "danger" ? "alert" : tone === "warn" ? "shield" : "check");
+  return new Promise((resolve) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let settled = false;
+    const done = (v: boolean) => {
+      if (settled) return;
+      settled = true;
+      root.unmount();
+      host.remove();
+      resolve(v);
+    };
+    function ConfirmDialog() {
+      return (
+        <Modal onClose={() => done(false)} className={cx("confirm-modal", `t-${tone}`)} label={opts.title}>
+          <div className="confirm-body">
+            <span className={cx("confirm-ic", `t-${tone}`)}>
+              <Icon name={icon} />
+            </span>
+            <div className="confirm-copy">
+              <h2>{opts.title}</h2>
+              {opts.body && <p>{opts.body}</p>}
+            </div>
+          </div>
+          <div className="confirm-foot">
+            <button type="button" className="btn" autoFocus={tone === "danger"} onClick={() => done(false)}>
+              {opts.cancelLabel ?? "Cancel"}
+            </button>
+            <button
+              type="button"
+              className={cx("btn", tone === "danger" ? "danger" : tone === "warn" ? "warn" : "primary")}
+              autoFocus={tone !== "danger"}
+              onClick={() => done(true)}
+            >
+              {opts.confirmLabel ?? "Continue"}
+            </button>
+          </div>
+        </Modal>
+      );
+    }
+    root.render(<ConfirmDialog />);
+  });
+}
+
 /** In-app replacement for window.prompt(), which Electron does not implement (it returns null). Resolves to null on cancel. */
 export function askText(title: string, initial = "", maxLength = 120): Promise<string | null> {
   return new Promise((resolve) => {

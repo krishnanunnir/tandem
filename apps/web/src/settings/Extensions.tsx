@@ -3,7 +3,7 @@ import { Icon } from "../icons";
 import { toast } from "../store";
 import type { ProjectView } from "../store";
 import { call } from "../transport";
-import { Switch } from "../components/common";
+import { Switch, askConfirm } from "../components/common";
 import { StatusPill } from "../components/Status";
 import type { StatusTone } from "../components/Status";
 import { useCall } from "./useCall";
@@ -111,7 +111,20 @@ export function McpPane({ view }: { view: ProjectView }) {
             </StatusPill>
             {!placeholder && s.enabled !== undefined && <Switch on={s.enabled !== false} label={`Enable ${s.name}`} onClick={() => run("mcp.setEnabled", { name: s.name, scope: s.scope, enabled: s.enabled === false })} />}
             {!placeholder && (
-              <button className="icon-btn" title="Remove" onClick={() => confirm(`Remove the MCP server ${s.name}?`) && run("mcp.remove", { name: s.name, scope: s.scope }, "Removed")}>
+              <button
+                className="icon-btn"
+                title="Remove"
+                onClick={async () => {
+                  const ok = await askConfirm({
+                    title: `Remove ${s.name}?`,
+                    body: "Removes this MCP server from your configuration.",
+                    confirmLabel: "Remove",
+                    tone: "danger",
+                    icon: "trash",
+                  });
+                  if (ok) run("mcp.remove", { name: s.name, scope: s.scope }, "Removed");
+                }}
+              >
                 <Icon name="trash" />
               </button>
             )}

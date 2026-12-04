@@ -385,18 +385,18 @@ export function Composer({ view }: { view: ProjectView }) {
             <Icon name="clip" />
           </button>
           <input ref={file} type="file" accept={IMAGE_TYPES.join(",")} multiple hidden onChange={(e) => (e.target.files && addFiles(e.target.files), (e.target.value = ""))} />
-          <button className={cx("pill", `m-${mode}`)} title="Permission mode (⇧Tab)" onClick={(e) => setPop({ kind: "mode", el: e.currentTarget })}>
+          <button className={cx("pill", `m-${mode}`)} title="Permission mode (⇧Tab)" onClick={(e) => setPop((p) => (p?.kind === "mode" ? null : { kind: "mode", el: e.currentTarget }))}>
             <Icon name={mi.icon} />
             <span className="pill-l">{mi.label}</span>
             <span className="k hide-sm">⇧⇥</span>
           </button>
           <div className="grow" />
-          {st && <ContextRing state={st} onClick={(el) => setPop({ kind: "ctx", el })} />}
+          {st && <ContextRing state={st} onClick={(el) => setPop((p) => (p?.kind === "ctx" ? null : { kind: "ctx", el }))} />}
           <button
             ref={modelBtn}
             className={cx("model-btn", !st?.model && "warn")}
             title={st?.model ? `${st.model.provider} · ${st.model.id}` : "Add an API key"}
-            onClick={(e) => (st ? setPop({ kind: "model", el: e.currentTarget }) : undefined)}
+            onClick={(e) => (st ? setPop((p) => (p?.kind === "model" ? null : { kind: "model", el: e.currentTarget })) : undefined)}
           >
             <span className="nm">{st?.model ? st.model.name : st ? "Connect a model" : "—"}</span>
             {st?.model && !!st.thinkingLevels?.length && st.thinking && st.thinking !== "off" && <span className="th">{st.thinking}</span>}

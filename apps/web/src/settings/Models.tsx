@@ -5,6 +5,7 @@ import { app, toast } from "../store";
 import type { ModelsList, ProviderInfo } from "../types";
 import { call, desktop } from "../transport";
 import { copyText, cx } from "../util";
+import { askConfirm } from "../components/common";
 
 type Flow = { flowId: string; provider: string; url?: string; message?: string; prompt?: { message?: string; type?: string }; done?: boolean; error?: string };
 
@@ -128,7 +129,14 @@ function ProviderRow({ p, count, onData, flow, setFlow, focus }: { p: ProviderIn
           <button
             className="btn"
             onClick={async () => {
-              if (!confirm(`Remove the saved credential for ${p.name}?`)) return;
+              const ok = await askConfirm({
+                title: p.oauth ? `Sign out of ${p.name}?` : `Remove ${p.name} key?`,
+                body: `Removes the saved credential for ${p.name} from ~/.pi/agent/auth.json.`,
+                confirmLabel: p.oauth ? "Sign out" : "Remove",
+                tone: "danger",
+                icon: "key",
+              });
+              if (!ok) return;
               try {
                 done(await call<ModelsList>("providers.removeKey", { provider: p.id }));
                 toast("Removed");
@@ -152,7 +160,14 @@ function ProviderRow({ p, count, onData, flow, setFlow, focus }: { p: ProviderIn
             className="icon-btn"
             title="Remove custom provider"
             onClick={async () => {
-              if (!confirm(`Remove the custom provider ${p.name}?`)) return;
+              const ok = await askConfirm({
+                title: `Remove ${p.name}?`,
+                body: "Removes this custom provider configuration from Tandem.",
+                confirmLabel: "Remove",
+                tone: "danger",
+                icon: "trash",
+              });
+              if (!ok) return;
               try {
                 done(await call<ModelsList>("providers.removeCustom", { id: p.id }));
               } catch (e: any) {

@@ -4,12 +4,18 @@ import { MODE_INFO, MODE_ORDER, applyState, act, compact, loadModels, openSettin
 import { app, useApp } from "../store";
 import type { ModelsList, Mode, Project, State } from "../types";
 import { cx, fmtTokens } from "../util";
-import { Popover } from "./common";
+import { Popover, askConfirm } from "./common";
 import { ApprovalChip, OrbitalSpinner } from "./Status";
 import { openFolder } from "./Sidebar";
 
-export function confirmBypass() {
-  return confirm("Bypass permissions lets every command and edit run without asking. Continue?");
+export function confirmBypass(): Promise<boolean> {
+  return askConfirm({
+    title: "Bypass permissions?",
+    body: "Every shell command and file edit will run automatically without asking. Use this only in a sandbox or throwaway checkout.",
+    confirmLabel: "Enable bypass",
+    tone: "danger",
+    icon: "bolt",
+  });
 }
 
 export function ModePopover({ anchor, mode, onClose }: { anchor: HTMLElement; mode: Mode; onClose: () => void }) {
@@ -23,9 +29,9 @@ export function ModePopover({ anchor, mode, onClose }: { anchor: HTMLElement; mo
           <button
             key={m}
             className={cx("pop-i", mode === m && "sel")}
-            onClick={() => {
+            onClick={async () => {
               onClose();
-              if (m === "bypass" && !confirmBypass()) return;
+              if (m === "bypass" && !(await confirmBypass())) return;
               setMode(m);
             }}
           >
@@ -219,7 +225,7 @@ export function FolderButton() {
   const cur = projects.find((p) => p.id === activeId);
   return (
     <>
-      <button className="folder-btn" title={cur ? cur.path : "Open a project folder"} aria-haspopup="listbox" aria-expanded={!!anchor} onClick={(e) => setAnchor(e.currentTarget)}>
+      <button className="folder-btn" title={cur ? cur.path : "Open a project folder"} aria-haspopup="listbox" aria-expanded={!!anchor} onClick={(e) => setAnchor((a) => (a ? null : e.currentTarget))}>
         <Icon name="folder" />
         <span className="nm">{cur ? cur.name : "Choose folder"}</span>
         <Icon name="chevdown" className="chev" />
@@ -286,7 +292,14 @@ function FolderPopover({ anchor, projects, activeId, status, onClose }: { anchor
               aria-label={`Remove ${p.name}`}
               onClick={async (e) => {
                 e.stopPropagation();
-                if (!confirm(`Remove ${p.name} from Tandem? The folder and its sessions are not deleted.`)) return;
+                const ok = await askConfirm({
+                  title: `Remove ${p.name}?`,
+                  body: "This removes the folder from Tandem’s list. Your files and sessions on disk are not deleted.",
+                  confirmLabel: "Remove folder",
+                  tone: "danger",
+                  icon: "trash",
+                });
+                if (!ok) return;
                 const list = await act<Project[]>("projects.remove", { id: p.id });
                 if (list) app.setProjects(list);
               }}

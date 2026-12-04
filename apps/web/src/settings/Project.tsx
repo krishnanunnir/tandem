@@ -8,7 +8,7 @@ import { VERSION, call } from "../transport";
 import { setTheme, useTheme } from "../theme";
 import type { ThemePref } from "../theme";
 import { MOD, cx, fmtTokens } from "../util";
-import { Switch } from "../components/common";
+import { Switch, askConfirm } from "../components/common";
 import { COMMANDS } from "../components/Composer";
 import { useCall } from "./useCall";
 
@@ -36,7 +36,16 @@ export function ProjectPane({ view }: { view: ProjectView }) {
           label="Trust this project"
           onClick={async () => {
             const next = !st.trust?.trusted;
-            if (next && !confirm("Trust this project? Its .pi extensions can run code on your machine.")) return;
+            if (next) {
+              const ok = await askConfirm({
+                title: "Trust this project?",
+                body: "Loads .pi extensions, skills, prompt templates, and MCP servers from this folder. Extensions can run code on your machine.",
+                confirmLabel: "Trust project",
+                tone: "warn",
+                icon: "shield",
+              });
+              if (!ok) return;
+            }
             const d = await act<State>("trust.set", { trusted: next }, next ? "Project trusted" : "Project untrusted");
             if (d) applyState(d);
           }}
@@ -85,7 +94,16 @@ export function ProjectPane({ view }: { view: ProjectView }) {
                   setName("");
                   wts.reload();
                   await app.refreshProjects();
-                  if (rec?.id && confirm("Switch to the new worktree now?")) app.activate(rec.id);
+                  if (rec?.id) {
+                    const ok = await askConfirm({
+                      title: "Switch to new worktree?",
+                      body: `Open ${rec.name} now in Tandem?`,
+                      confirmLabel: "Switch now",
+                      tone: "default",
+                      icon: "branch",
+                    });
+                    if (ok) app.activate(rec.id);
+                  }
                 } catch (e: any) {
                   toast(e.message);
                 }

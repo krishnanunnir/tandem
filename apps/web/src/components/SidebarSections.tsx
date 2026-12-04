@@ -5,7 +5,7 @@ import { Icon } from "../icons";
 import { projectAct } from "../actions";
 import type { Section, SessionInfo } from "../types";
 import { cx } from "../util";
-import { askText, Popover } from "./common";
+import { askConfirm, askText, Popover } from "./common";
 import { TitleInput } from "./Topbar";
 
 export const SESSION_MIME = "application/x-tandem-session";
@@ -170,9 +170,16 @@ export function SectionHeader({ projectId, sec, sections, count, open, onToggle,
           )}
           <button
             className="pop-i danger"
-            onClick={() => {
-              if (confirm(`Delete the section “${sec.name}”? Its sessions go back to the date groups.`)) run("sections.delete", { id: sec.id });
-              else setMenu(null);
+            onClick={async () => {
+              setMenu(null);
+              const ok = await askConfirm({
+                title: `Delete “${sec.name}”?`,
+                body: "Its sessions will stay intact and move back to the main list.",
+                confirmLabel: "Delete section",
+                tone: "danger",
+                icon: "trash",
+              });
+              if (ok) run("sections.delete", { id: sec.id });
             }}
           >
             <Icon name="trash" />
