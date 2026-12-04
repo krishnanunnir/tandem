@@ -15,7 +15,7 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 ![Rust](https://img.shields.io/badge/core-Rust-b7410e)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-<img src="docs/screenshots/hero-dark.png" alt="Tandem: a finished agent turn with the Work Panel showing the git diff of src/orders.js" width="100%">
+<img src="docs/screenshots/hero-light.png" alt="Tandem: a finished agent turn on the left and the Work Panel showing the git diff of src/orders.js on the right" width="100%">
 
 </div>
 
@@ -56,11 +56,29 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
   </tr>
 </table>
 
+### Themes
+
+Light, dark or follow the system, with an Indigo, Forest or Plum accent. Pick them under
+**Settings → Appearance**. Colour is kept for the accent and for status; everything else stays neutral.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/screenshots/theme-forest.png" alt="Tandem in the light theme with the Forest accent"></td>
+    <td width="33%"><img src="docs/screenshots/theme-plum.png" alt="Tandem in the light theme with the Plum accent"></td>
+    <td width="33%"><img src="docs/screenshots/theme-dark.png" alt="Tandem in the dark theme with the Indigo accent"></td>
+  </tr>
+  <tr>
+    <td align="center">Forest</td>
+    <td align="center">Plum</td>
+    <td align="center">Indigo, dark</td>
+  </tr>
+</table>
+
 ## Features
 
 | | |
 |---|---|
-| **Sessions** | Persistent per project. Pin, archive, rename and search them. Rewind or branch from any message. Queue follow-ups while the agent works (Enter), or steer the current turn (⌘Enter). |
+| **Sessions** | Persistent per project, with a status on each one in the sidebar (working, needs approval, interrupted, done). Pin, archive, rename and search them. Rewind or branch from any message. Queue follow-ups while the agent works (Enter), or steer the current turn (⌘Enter). |
 | **Projects** | Several projects open at once, each with its own agent, busy indicator and approval badge. Git worktrees open as separate projects. |
 | **Modes** | **Ask** before edits, **Accept edits**, **Plan** (read-only until you approve the plan), **Bypass** (only when chosen explicitly). |
 | **Delegation** | The same delegation tools as Claude Code: `Agent` (Explore, Plan, general-purpose or your `.claude/agents`, in the foreground or background, optionally in a git worktree, nesting up to 3 levels), `SendMessage`, `TaskStop`, and full started sessions (`start_session`, with offer / user_asked / own_initiative cards). The orchestrator runs worker sessions you define. All show live in the Agents tab. |
@@ -69,6 +87,7 @@ with a permission layer, a Rust sandbox, and a workspace built for reviewing wha
 | **Permissions** | Allow / Ask / Deny per tool, plus "don't ask again" rules per session or project. Paths outside the project, `.git`, `.env*`, keys and credentials, and risky commands are always protected outside Bypass. |
 | **Models** | Every pi provider, OAuth sign-in, custom endpoints (Ollama, LM Studio, gateways) with model discovery, per-model settings, thinking levels, and a different model per session. |
 | **Extensions** | MCP servers (shared `mcp.json` with pi), plus your pi extensions, skills and prompts from `~/.pi/agent`. |
+| **Appearance** | Light, dark or system theme, and three accents: Indigo, Forest and Plum. |
 | **Updates** | Automatic updates from GitHub Releases, with Stable and Beta channels. |
 
 ## Install
