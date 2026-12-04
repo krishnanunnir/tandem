@@ -4,7 +4,7 @@ import { MODE_INFO, approve, compact, cycleMode, newSession, onUi, openSettings,
 import { app, toast } from "../store";
 import type { ProjectView } from "../store";
 import { toggleTheme } from "../theme";
-import { cx, skillCommands, storage } from "../util";
+import { cx, extensionCommands, skillCommands, storage } from "../util";
 import { composer } from "./composerApi";
 import { ContextPopover, ContextRing, FolderButton, ModePopover, ModelPopover } from "./Pickers";
 
@@ -13,6 +13,7 @@ export interface Command {
   desc: string;
   arg?: boolean;
   skill?: boolean;
+  tag?: "skill" | "ext" | "prompt";
   run: (arg: string) => void;
 }
 
@@ -33,6 +34,7 @@ export const COMMANDS: Command[] = [
   { cmd: "/keys", desc: "Manage provider API keys", run: () => openSettings("models") },
   { cmd: "/permissions", desc: "Permission mode and saved rules", run: () => openSettings("permissions") },
   { cmd: "/mcp", desc: "Manage MCP servers", run: () => openSettings("mcp") },
+  { cmd: "/extensions", desc: "Manage pi extensions and packages", run: () => openSettings("extensions") },
   { cmd: "/theme", desc: "Switch light / dark", run: () => toggleTheme() },
   { cmd: "/help", desc: "Shortcuts and help", run: () => openSettings("shortcuts") },
 ];
@@ -100,6 +102,8 @@ export function Composer({ view }: { view: ProjectView }) {
   const mentionSeq = useRef(0);
   const skills = useRef(st?.skills);
   skills.current = st?.skills;
+  const extCmds = useRef(st?.commands);
+  extCmds.current = st?.commands;
   const file = useRef<HTMLInputElement>(null);
   const modelBtn = useRef<HTMLButtonElement>(null);
 
@@ -168,8 +172,14 @@ export function Composer({ view }: { view: ProjectView }) {
     const seq = ++mentionSeq.current; // any later edit drops a pending file search
     if (slash) {
       const f = slash[1].toLowerCase();
-      const all: Command[] = [...COMMANDS, ...skillCommands(skills.current, COMMANDS.map((c) => c.cmd), (t) => sendText(t))];
-      const items = all.filter((c) => c.cmd.slice(1).startsWith(f));
+      const baseTaken = COMMANDS.map((c) => c.cmd);
+      const exts = extensionCommands(extCmds.current, baseTaken, (t) => sendText(t));
+      const all: Command[] = [
+        ...COMMANDS,
+        ...exts,
+        ...skillCommands(skills.current, [...baseTaken, ...exts.map((c) => c.cmd)], (t) => sendText(t)),
+      ];
+      const items = all.filter((c) => c.cmd.slice(1).toLowerCase().startsWith(f));
       setMenu(items.length ? { kind: "cmd", items, sel: 0 } : null);
     } else if (at) {
       await new Promise((r) => setTimeout(r, 100)); // debounce: only the last keystroke of a burst searches
@@ -281,9 +291,23 @@ export function Composer({ view }: { view: ProjectView }) {
   const mode = st?.mode ?? "ask";
   const mi = MODE_INFO[mode] ?? MODE_INFO.ask;
   const queue = [...(view.queue.steering || []).map((t) => ["steer", t]), ...(view.queue.followUp || []).map((t) => ["queued", t])];
+  const aboveWidgets = (view.extUi?.widgets ?? []).filter((w) => w.placement !== "belowEditor");
+  const belowWidgets = (view.extUi?.widgets ?? []).filter((w) => w.placement === "belowEditor");
+  const statusEntries = Object.entries(view.extUi?.statuses ?? {}).filter(([, v]) => !!v);
 
   return (
     <>
+      {aboveWidgets.length > 0 && (
+        <div className="ext-widgets" aria-label="Extension widgets">
+          {aboveWidgets.map((w) => (
+            <div className="ext-widget" key={w.key}>
+              {w.lines.map((l, i) => (
+                <div className="ext-widget-ln" key={i}>{l}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       <div
         className={cx("composer", drag && "drag")}
         onDragOver={(e) => {
@@ -317,7 +341,7 @@ export function Composer({ view }: { view: ProjectView }) {
                   >
                     <span className="cmd">{c.cmd}</span>
                     <span className="desc">{c.desc}</span>
-                    {c.skill && <span className="tag">skill</span>}
+                    {(c.tag || (c.skill && "skill")) && <span className="tag">{c.tag ?? "skill"}</span>}
                   </button>
                 ))
               : menu.items.map((f, k) => (
@@ -414,6 +438,24 @@ export function Composer({ view }: { view: ProjectView }) {
         </div>
         {drag && <div className="drop-hint"><Icon name="image" /> Drop images to attach</div>}
       </div>
+      {belowWidgets.length > 0 && (
+        <div className="ext-widgets below" aria-label="Extension widgets">
+          {belowWidgets.map((w) => (
+            <div className="ext-widget" key={w.key}>
+              {w.lines.map((l, i) => (
+                <div className="ext-widget-ln" key={i}>{l}</div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      {statusEntries.length > 0 && (
+        <div className="ext-status-bar" aria-label="Extension status">
+          {statusEntries.map(([k, v]) => (
+            <span className="ext-status-pill" key={k} title={k}>{v}</span>
+          ))}
+        </div>
+      )}
       <div className="c-under">
         <FolderButton />
         <div className="dock-hint">

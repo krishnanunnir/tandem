@@ -158,5 +158,22 @@ export function shortTitle(raw: string): string {
 export function skillCommands(skills: { name: string; description: string }[] | undefined, taken: string[], send: (text: string) => void) {
   return (skills ?? [])
     .filter((s) => !taken.includes("/" + s.name))
-    .map((s) => ({ cmd: "/" + s.name, desc: s.description, arg: true, skill: true, run: (a: string) => send(a ? `/${s.name} ${a}` : `/${s.name}`) }));
+    .map((s) => ({ cmd: "/" + s.name, desc: s.description, arg: true, skill: true, tag: "skill" as const, run: (a: string) => send(a ? `/${s.name} ${a}` : `/${s.name}`) }));
+}
+
+/** Extension commands and prompt templates as composer commands. Built-in commands win name clashes. */
+export function extensionCommands(
+  commands: { name: string; description: string; source: "extension" | "prompt" }[] | undefined,
+  taken: string[],
+  send: (text: string) => void,
+) {
+  return (commands ?? [])
+    .filter((c) => !taken.includes("/" + c.name))
+    .map((c) => ({
+      cmd: "/" + c.name,
+      desc: c.description || (c.source === "extension" ? "Extension command" : "Prompt template"),
+      arg: c.source === "prompt",
+      tag: (c.source === "extension" ? "ext" : "prompt") as "ext" | "prompt",
+      run: (a: string) => send(a ? `/${c.name} ${a}` : `/${c.name}`),
+    }));
 }

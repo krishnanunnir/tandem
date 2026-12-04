@@ -2,6 +2,7 @@
 export const SETTINGS_TABS: [string, string, string][] = [
   ["models", "Models & keys", "key"],
   ["permissions", "Permissions", "shield"],
+  ["extensions", "Extensions", "puzzle"],
   ["mcp", "MCP servers", "server"],
   ["skills", "Skills", "book"],
   ["project", "Project", "folder"],

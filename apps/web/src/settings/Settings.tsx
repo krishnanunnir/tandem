@@ -7,6 +7,7 @@ import { SETTINGS_TABS } from "./tabs";
 import { ModelsPane } from "./Models";
 import { PermissionsPane } from "./Permissions";
 import { McpPane } from "./Extensions";
+import { PiExtensionsPane } from "./PiExtensions";
 import { SkillsPane } from "./Skills";
 import { ArchivedPane } from "./Archived";
 import { AppearancePane, ProjectPane, ShortcutsPane } from "./Project";
@@ -36,6 +37,7 @@ export default function Settings({ tab, focus, view, onClose }: { tab?: string; 
         <div className="tab-pane" role="tabpanel">
           {cur === "models" && <ModelsPane focus={focus} />}
           {cur === "permissions" && <PermissionsPane view={view} />}
+          {cur === "extensions" && <PiExtensionsPane view={view} />}
           {cur === "mcp" && <McpPane view={view} />}
           {cur === "skills" && <SkillsPane view={view} onClose={onClose} />}
           {cur === "project" && <ProjectPane view={view} />}

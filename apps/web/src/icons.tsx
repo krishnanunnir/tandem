@@ -70,6 +70,7 @@ const ICONS: Record<string, string> = {
   minus: '<path d="M5 12h14"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.2 9.4a3 3 0 0 1 5.6 1c0 1.8-2.8 2.2-2.8 3.8M12 17h.01"/>',
 };
 
 export function Icon({ name, className, title }: { name: string; className?: string; title?: string }) {

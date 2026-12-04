@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { shortAgo, shortTitle, skillCommands } from "../src/util.ts";
+import { extensionCommands, shortAgo, shortTitle, skillCommands } from "../src/util.ts";
 
 test("shortAgo buckets ages for sidebar rows", () => {
   const now = Date.UTC(2026, 10, 30, 12);
@@ -21,6 +21,23 @@ test("skillCommands: skills join the / menu and send /name args to the agent", (
   cmds[0].run("");
   assert.deepEqual(sent, ["/pdf report.pdf", "/pdf"]);
   assert.deepEqual(skillCommands(undefined, [], () => {}), []);
+});
+
+test("extensionCommands: extension commands and prompt templates join / menu without clobbering built-ins", () => {
+  const sent = [];
+  const list = [
+    { name: "ponytail", description: "Ponytail status", source: "extension" },
+    { name: "review-pr", description: "PR checklist", source: "prompt" },
+    { name: "new", description: "Clashes with built-in", source: "extension" },
+  ];
+  const cmds = extensionCommands(list, ["/new", "/clear"], (t) => sent.push(t));
+  assert.deepEqual(cmds.map((c) => [c.cmd, c.arg, c.tag]), [
+    ["/ponytail", false, "ext"],
+    ["/review-pr", true, "prompt"],
+  ]);
+  cmds[0].run("");
+  cmds[1].run("123");
+  assert.deepEqual(sent, ["/ponytail", "/review-pr 123"]);
 });
 
 test("shortTitle turns verbose prompts into crisp 4-5 word titles", () => {

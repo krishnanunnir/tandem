@@ -87,7 +87,7 @@ impl Verdict {
 
 pub const PLAN_REFUSAL: &str = "Plan mode is active: the workspace is read-only. Investigate with read-only tools, then present a concise, numbered implementation plan and wait for the user to approve it before changing anything.";
 
-pub const READ_ONLY_TOOLS: [&str; 6] = ["read", "grep", "find", "ls", "Skill", "html_render"];
+pub const READ_ONLY_TOOLS: [&str; 7] = ["read", "grep", "find", "ls", "Skill", "html_render", "ask_user"];
 /// Like Claude Code: delegating never asks, since each agent's own tool calls are checked.
 /// start_session decides in the sidecar: an offer always asks the user, user_asked starts at once.
 pub const DELEGATION_TOOLS: [&str; 6] = ["Agent", "SendMessage", "TaskStop", "list_sessions", "stop_session", "start_session"];

@@ -21,7 +21,7 @@ function toolTone(state: ToolView["state"]): StatusTone {
   return "idle";
 }
 
-export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session", html_render: "Render",
+export const TOOL_LABEL: Record<string, string> = { read: "Read", write: "Write", edit: "Update", bash: "Bash", grep: "Search", find: "Find", ls: "List", Agent: "Agent", SendMessage: "Message", TaskStop: "Stop agent", start_session: "New session", list_sessions: "Sessions", stop_session: "Stop session", html_render: "Render", ask_user: "Asked",
   // Names in transcripts from before the Claude Code tool names.
   subagent: "Agent", session_start: "New session", session_send: "Message session", session_status: "Session status", session_stop: "Stop session" };
 const childTitle = (id: unknown) => app.v.children.find((c) => c.id === id)?.title ?? String(id ?? "");
@@ -35,6 +35,12 @@ export function toolSummary(name: string, a: any = {}) {
   if (name === "read") return (a.path || "") + (a.offset || a.limit ? ` · lines ${a.offset || 1}–${a.limit ? (a.offset || 1) + a.limit - 1 : "end"}` : "");
   if (name === "ls") return a.path || ".";
   if (name === "html_render") return a.title || "HTML visual";
+  if (name === "ask_user") {
+    const qs = Array.isArray(a.questions) ? a.questions : [];
+    if (qs.length === 1 && qs[0]?.text) return String(qs[0].text);
+    if (qs.length > 1) return `${qs.length} questions`;
+    return "";
+  }
   if (name === "start_session" || name === "session_start") return a.title || "";
   if (name === "SendMessage") return `${childTitle(a.to)}: ${a.summary || a.message || ""}`;
   if (name === "TaskStop") return String(a.task_id || "");
@@ -55,6 +61,11 @@ function outputSummary(t: ToolView) {
   if (t.isError || t.text == null) return "";
   if (readImagePath(t)) return "image";
   if (t.name === "html_render") return "";
+  if (t.name === "ask_user") {
+    if (t.details?.cancelled) return "cancelled";
+    const n = Number(t.details?.count ?? 0);
+    return n === 1 ? "1 answer" : n > 1 ? `${n} answers` : "";
+  }
   const text = t.text;
   const lines = text ? text.split("\n").filter(Boolean).length : 0;
   if (t.name === "read") return `${lines} lines`;
@@ -170,12 +181,25 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
       <div className="tool-body">
         <div>
           {open && cmd && (
-            <div className="tool-out">
-              <div className="lbl">
-                <span>command</span>
-                <CopyButton text={cmd} />
+            <div className={cx("cmd-surface", t.isError && "err")}>
+              <div className="cmd-surf-head">
+                <span className="cmd-surf-prompt" aria-hidden="true">$</span>
+                <code className="cmd-surf-cmd">{cmd}</code>
+                <span className="cmd-surf-meta">
+                  {exit != null ? (
+                    <span className={cx("cmd-surf-exit", exit !== 0 && "err")}>exit {exit}</span>
+                  ) : t.state === "running" ? (
+                    <span className="cmd-surf-exit">running…</span>
+                  ) : null}
+                  <CopyButton text={cmd} label={false} className="icon-btn xs cmd-surf-copy" title="Copy command" />
+                </span>
               </div>
-              <pre className="tool-cmd">$ {cmd}</pre>
+              {hasOut && (
+                <div className="cmd-surf-body">
+                  <pre className="cmd-surf-out">{out}</pre>
+                  <CopyButton text={out || ""} label={false} className="icon-btn xs cmd-surf-copy cmd-surf-out-copy" title="Copy output" />
+                </div>
+              )}
             </div>
           )}
           {open && diff && (
@@ -184,10 +208,30 @@ export const ToolRow = memo(function ToolRow({ t }: { t: ToolView }) {
             </div>
           )}
           {open && imgPath && <ReadImagePreview path={imgPath} />}
-          {open && hasOut && !(diff && !t.isError) && !imgPath && (
+          {open && t.name === "ask_user" && t.details?.answersJson && (() => {
+            try {
+              const qa = JSON.parse(String(t.details.answersJson)) as { question: string; answer: string }[];
+              if (Array.isArray(qa) && qa.length) {
+                return (
+                  <div className="qa-summary">
+                    {qa.map((item, i) => (
+                      <div className="qa-row" key={i}>
+                        <div className="qa-q">{item.question}</div>
+                        <div className="qa-a">{item.answer || <span className="muted">(no answer)</span>}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+            } catch {
+              /* fall through to plain output */
+            }
+            return null;
+          })()}
+          {open && hasOut && !cmd && !(diff && !t.isError) && !imgPath && !(t.name === "ask_user" && t.details?.answersJson) && (
             <div className={cx("tool-out", t.isError && "err")}>
               <div className="lbl">
-                <span>{t.name === "bash" && exit != null ? `exit ${exit}` : t.state === "running" ? "live output" : "output"}</span>
+                <span>{t.state === "running" ? "live output" : "output"}</span>
                 <CopyButton text={out || ""} />
               </div>
               <pre>{out}</pre>

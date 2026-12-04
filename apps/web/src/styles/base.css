@@ -661,6 +661,70 @@ svg { flex: none; }
 .tool-out .lbl { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--fg-faint); padding: 5px 6px 5px 12px; border-bottom: 0.5px solid var(--border); font-family: var(--mono); }
 .tool-out.err pre { color: var(--red); }
 
+/* Single quiet surface for shell commands (bash tool + user !cmd) */
+.cmd-surface {
+  margin: 4px 0 8px 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg-inset) 78%, transparent);
+  padding: 7px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bash-msg .cmd-surface { margin-left: 0; }
+.cmd-surf-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.cmd-surf-prompt { color: var(--fg-faint); user-select: none; flex: none; }
+.cmd-surf-cmd {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-soft);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cmd-surf-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: 6px;
+}
+.cmd-surf-exit {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+}
+.cmd-surf-exit.err { color: var(--red); }
+.cmd-surf-copy { opacity: 0; transition: opacity .12s; }
+.cmd-surface:hover .cmd-surf-copy,
+.cmd-surface:focus-within .cmd-surf-copy { opacity: 1; }
+@media (hover: none) { .cmd-surf-copy { opacity: .85; } }
+.cmd-surf-body {
+  position: relative;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--border);
+}
+.cmd-surf-out {
+  margin: 0;
+  font: 12px/1.5 var(--mono);
+  color: var(--fg-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 320px;
+  overflow: auto;
+}
+.cmd-surface.err .cmd-surf-out { color: var(--red); }
+.cmd-surf-out-copy { position: absolute; top: 4px; right: 0; }
+
 .diff { font: 12.5px/1.55 var(--mono); max-height: 420px; overflow: auto; }
 .diff .ln { display: flex; white-space: pre-wrap; word-break: break-word; }
 .diff .ln .g { width: 22px; flex: none; text-align: center; color: var(--fg-faint); user-select: none; }

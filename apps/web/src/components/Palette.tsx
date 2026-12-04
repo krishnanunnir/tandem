@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
-import { act, applyState, loadModels, newSession, openSession, openSettings, ui } from "../actions";
+import { act, applyState, loadModels, newSession, openSession, openSettings, sendText, ui } from "../actions";
 import { app } from "../store";
 import type { ModelsList, SessionInfo, State } from "../types";
 import { call } from "../transport";
@@ -50,6 +50,20 @@ export default function Palette({ onClose }: { onClose: () => void }) {
       })),
       ...COMMANDS.map((c) => ({ id: "c:" + c.cmd, group: "Commands", icon: "command", title: c.cmd, sub: c.desc, run: () => c.run("") })),
     ];
+    const extCommands = app.active?.getSnapshot().state?.commands ?? [];
+    const builtIn = new Set(COMMANDS.map((c) => c.cmd));
+    for (const c of extCommands) {
+      const cmd = "/" + c.name;
+      if (builtIn.has(cmd)) continue;
+      out.push({
+        id: "ec:" + c.source + ":" + c.name,
+        group: c.source === "extension" ? "Extension commands" : "Prompt templates",
+        icon: c.source === "extension" ? "puzzle" : "book",
+        title: cmd,
+        sub: c.description || undefined,
+        run: () => sendText(cmd),
+      });
+    }
     for (const p of app.v.projects) out.push({ id: "p:" + p.id, group: "Projects", icon: "folder", title: p.name, sub: p.path, run: () => app.activate(p.id) });
     for (const s of sessions.filter((s) => s.messages > 0 && s.kind !== "agent")) out.push({ id: "s:" + s.path, group: "Sessions", icon: "book", title: s.title, sub: s.archived ? "archived" : undefined, run: () => openSession(s.path) });
     for (const m of (models?.models ?? []).filter((m) => m.available))

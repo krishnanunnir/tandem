@@ -14,10 +14,11 @@ import { CommandGroup, ExploreGroup, isExploreRun, ToolRow, toolRuns } from "./T
 import { activitySummary, blocks, htmlRendersOf, viewedImagePaths } from "../steps";
 import type { Step } from "../steps";
 import { ApprovalCard } from "./Approval";
+import { PromptCard } from "./PromptCard";
 import { Hero } from "./Hero";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { openLightbox } from "./Lightbox";
-import { OrbitalSpinner, StatusGlyph, StatusPill } from "./Status";
+import { OrbitalSpinner, StatusGlyph } from "./Status";
 import { ViewedImagesStrip } from "./ViewedImages";
 
 // ---------------------------------------------------------------- rows
@@ -161,27 +162,29 @@ const NoticeRow = memo(function NoticeRow({ it }: { it: Extract<Item, { kind: "n
 });
 
 const BashRow = memo(function BashRow({ it }: { it: Extract<Item, { kind: "bash" }> }) {
+  const failed = it.exitCode != null && it.exitCode !== 0;
   return (
     <div className={cx("bash-msg turn", !it.running && "done-row")}>
-      <div className="tool-out">
-        <div className="lbl">
-          <span>$ {it.command}</span>
-          <span>
+      <div className={cx("cmd-surface", failed && "err")}>
+        <div className="cmd-surf-head">
+          <span className="cmd-surf-prompt" aria-hidden="true">$</span>
+          <code className="cmd-surf-cmd">{it.command}</code>
+          <span className="cmd-surf-meta">
             {it.excluded && <span className="bash-tag" title="Output was not sent to the model (!! prefix)">not in context</span>}
             {it.running ? (
-              <StatusPill tone="running" icon="glyph">Running</StatusPill>
+              <span className="cmd-surf-exit">running…</span>
             ) : it.cancelled ? (
-              <StatusPill tone="paused" icon="glyph">Cancelled</StatusPill>
+              <span className="cmd-surf-exit">cancelled</span>
             ) : it.exitCode != null ? (
-              <StatusPill tone={it.exitCode === 0 ? "ok" : "err"} quiet={it.exitCode === 0} icon={it.exitCode === 0 ? "none" : "glyph"} mono>
-                Exit {it.exitCode}
-              </StatusPill>
-            ) : (
-              ""
-            )}
+              <span className={cx("cmd-surf-exit", failed && "err")}>exit {it.exitCode}</span>
+            ) : null}
           </span>
         </div>
-        {(it.output || !it.running) && <pre>{it.output || "(no output)"}</pre>}
+        {(it.output || !it.running) && (
+          <div className="cmd-surf-body">
+            <pre className="cmd-surf-out">{it.output || "(no output)"}</pre>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -450,6 +453,9 @@ export function Transcript({ projectId }: { projectId: string }) {
   }, [view.items]);
   const approvals: ApprovalReq[] = view.approvals;
   const top = approvals[approvals.length - 1];
+  const prompts = view.prompts;
+  const topPrompt = prompts[prompts.length - 1];
+  const workingLabel = view.compacting ? "Compacting context" : view.extUi?.workingMessage || undefined;
 
   return (
     <div className="scroll-wrap">
@@ -459,9 +465,12 @@ export function Transcript({ projectId }: { projectId: string }) {
           {itemBlocks.map((b) => (Array.isArray(b) ? <Activity key={"a" + b[0].id} steps={b} /> : <Row key={b.id} it={b} planMode={finalTexts.has(b.id)} />))}
           {view.planBar && !view.busy && <PlanBar />}
           {approvals.map((a) => (
-            <ApprovalCard key={a.id} req={a} top={a === top} onDecide={(action, fb) => approve(a.id, action, fb)} />
+            <ApprovalCard key={a.id} req={a} top={a === top && prompts.length === 0} onDecide={(action, fb) => approve(a.id, action, fb)} />
           ))}
-          {(view.busy || view.compacting) && approvals.length === 0 && <Working start={view.turnStart} label={view.compacting ? "Compacting context" : undefined} />}
+          {prompts.map((p) => (
+            <PromptCard key={p.id} req={p} top={p === topPrompt} />
+          ))}
+          {(view.busy || view.compacting) && approvals.length === 0 && prompts.length === 0 && <Working start={view.turnStart} label={workingLabel} />}
         </div>
       </div>
       <button

@@ -7,9 +7,12 @@
  */
 
 import { useSyncExternalStore } from "react";
-import type { AgentRecord, ApprovalReq, ChildInfo, Project, Snapshot, State, WireEvent, WireMessage } from "./types";
+import type { AgentRecord, ApprovalReq, ChildInfo, ExtensionUiState, Project, Snapshot, State, UiPromptReq, WireEvent, WireMessage } from "./types";
 import { call, desktop, tryCall } from "./transport";
 import { fmtDuration, fmtTokens, storage } from "./util";
+import { composer } from "./components/composerApi";
+
+const EMPTY_EXT_UI: ExtensionUiState = { statuses: {}, workingMessage: null, widgets: [], title: null };
 
 // ------------------------------------------------------------------ items
 
@@ -48,6 +51,8 @@ export interface ProjectView {
   firstUserText: string;
   bashCount: number;
   approvals: ApprovalReq[];
+  prompts: UiPromptReq[];
+  extUi: ExtensionUiState;
   busy: boolean;
   compacting: boolean;
   turnStart: number | null;
@@ -106,6 +111,8 @@ export class ProjectStore {
       firstUserText: "",
       bashCount: 0,
       approvals: [],
+      prompts: [],
+      extUi: EMPTY_EXT_UI,
       busy: false,
       compacting: false,
       turnStart: null,
@@ -340,9 +347,11 @@ export class ProjectStore {
     const results = new Map<string, any>();
     for (const m of snap.messages || []) if (m.role === "toolResult") results.set(m.id, m);
     const busy = !!st?.busy;
-    this.view = { ...this.view, approvals: snap.approvals || [] };
+    const prompts = snap.prompts || [];
+    this.view = { ...this.view, approvals: snap.approvals || [], prompts, extUi: st?.ui ?? EMPTY_EXT_UI };
     for (const m of snap.messages || []) if (m.role !== "toolResult") this.renderMessage(m, results, busy);
     for (const a of snap.approvals || []) if (this.getTool(a.toolCallId)) this.updateTool(a.toolCallId, { state: "waiting" });
+    for (const p of prompts) if (p.kind === "questions" && p.toolCallId && this.getTool(p.toolCallId)) this.updateTool(p.toolCallId, { state: "waiting" });
     this.set({
       loaded: true,
       loadError: null,
@@ -489,6 +498,39 @@ export class ProjectStore {
       case "approval_done":
         this.removeApproval(e.id);
         break;
+      case "ui_prompt": {
+        const req = e.req as UiPromptReq;
+        if (!req || this.view.prompts.some((p) => p.id === req.id)) break;
+        if (req.kind === "questions" && req.toolCallId && this.getTool(req.toolCallId)) {
+          this.updateTool(req.toolCallId, { state: "waiting" });
+        }
+        this.set({ prompts: [...this.view.prompts, req] });
+        break;
+      }
+      case "ui_prompt_done":
+        this.removePrompt(e.id);
+        break;
+      case "ui_tui_frame": {
+        const idx = this.view.prompts.findIndex((p) => p.id === e.id && p.kind === "custom");
+        if (idx >= 0) {
+          const cur = this.view.prompts[idx] as Extract<UiPromptReq, { kind: "custom" }>;
+          const next = { ...cur, lines: Array.isArray(e.lines) ? e.lines : cur.lines, cols: e.cols ?? cur.cols, rows: e.rows ?? cur.rows };
+          this.set({ prompts: this.view.prompts.map((p, i) => (i === idx ? next : p)) });
+        }
+        break;
+      }
+      case "ui_state":
+        if (e.ui) this.set({ extUi: e.ui });
+        break;
+      case "ui_notify":
+        if (e.message) toast(String(e.message));
+        break;
+      case "ui_editor":
+        if (typeof e.text === "string") {
+          composer.set(e.mode === "paste" ? composer.get() + e.text : e.text);
+          composer.focus();
+        }
+        break;
       case "queue":
         this.set({ queue: { steering: e.steering ?? [], followUp: e.followUp ?? [] } });
         break;
@@ -575,6 +617,7 @@ export class ProjectStore {
   applyState(st: State) {
     const patch: Partial<ProjectView> = { state: st, busy: !!st.busy, compacting: !!st.compacting };
     if (st.queue) patch.queue = st.queue;
+    if (st.ui) patch.extUi = st.ui;
     if (st.busy && !this.view.turnStart) patch.turnStart = Date.now();
     if (!st.busy && this.view.busy) patch.turnStart = null;
     if (this.view.state?.sessionFile !== st.sessionFile || this.view.state?.name !== st.name) {
@@ -589,6 +632,16 @@ export class ProjectStore {
     const t = this.getTool(ap.toolCallId);
     if (t && t.state === "waiting") this.updateTool(ap.toolCallId, { state: "running" });
     this.set({ approvals: this.view.approvals.filter((a) => a.id !== id) });
+  }
+
+  removePrompt(id: string) {
+    const pr = this.view.prompts.find((p) => p.id === id);
+    if (!pr) return;
+    if (pr.kind === "questions" && pr.toolCallId) {
+      const t = this.getTool(pr.toolCallId);
+      if (t && t.state === "waiting") this.updateTool(pr.toolCallId, { state: "running" });
+    }
+    this.set({ prompts: this.view.prompts.filter((p) => p.id !== id) });
   }
 
   // ------------------------------------------------------------ local actions

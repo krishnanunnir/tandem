@@ -29,6 +29,7 @@ import { ApiError, samePath } from "./api.ts";
 import { writeFileAtomic } from "./fsutil.ts";
 import { run, SKIP_DIRS } from "./features/workspace.ts";
 import { createSandboxedToolDefinitions, createSandboxedToolOptions, findHostCoreBinary, HostCore } from "./hostcore.ts";
+import { UiBroker } from "./uibroker.ts";
 
 /**
  * bash with an optional `description`: a few words the UI shows as the command's title ("Run the test suite"), as
@@ -263,6 +264,9 @@ export class Host {
   readonly id: string;
   readonly agentDir: string;
   readonly guard: Guard;
+  readonly ui: UiBroker;
+  /** Unfiltered extensions discovered on the last resource load (so disabled extensions remain toggleable). */
+  discoveredExtensions: any[] = [];
   /** Resolved image file paths successfully opened via `read` in this session (lets the UI preview approved outside-project images). */
   readonly readImagePaths = new Set<string>();
   private toolArgs = new Map<string, any>();
@@ -299,6 +303,7 @@ export class Host {
     this.id = opts.id ?? "default";
     this.agentDir = opts.agentDir ?? getAgentDir();
     this.guard = new Guard(this.cwd, path.join(HARNESS_DIR, "permissions.json"), opts.policy);
+    this.ui = new UiBroker((ev) => this.emit(ev));
     this.trusted = !!opts.trustProject || this.savedTrust().includes(this.guard.root);
     this.trustResources = projectResources(this.cwd);
     this.trustNeeded = this.trustResources.length > 0;
@@ -353,6 +358,16 @@ export class Host {
         resourceLoaderOptions: {
           additionalSkillPaths: res.skills,
           skillsOverride: (r: any) => trustedSkills(cwd, host.trusted, r),
+          extensionsOverride: (r: any) => {
+            host.discoveredExtensions = [...(r?.extensions ?? [])];
+            const disabled: string[] = (host.opts.store?.data?.settings?.plugins as any)?.disabled ?? [];
+            if (!disabled.length) return r;
+            const disabledSet = new Set(disabled.map((p) => path.resolve(p)));
+            return {
+              ...r,
+              extensions: (r.extensions ?? []).filter((e: any) => !e?.path || !disabledSet.has(path.resolve(e.path))),
+            };
+          },
           additionalPromptTemplatePaths: res.prompts,
           additionalExtensionPaths: res.extensions,
           additionalThemePaths: res.themes,
@@ -391,7 +406,10 @@ export class Host {
         ? SessionManager.open(this.opts.sessionFile)
         : SessionManager.create(this.cwd, undefined, this.opts.parentSession ? { parentSession: this.opts.parentSession } : undefined));
     this.runtime = await createAgentSessionRuntime(factory as any, { cwd: this.cwd, agentDir, sessionManager });
-    this.runtime.setBeforeSessionInvalidate(() => this.guard.cancelAll());
+    this.runtime.setBeforeSessionInvalidate(() => {
+      this.guard.cancelAll();
+      this.ui.cancelAll();
+    });
     await branchP;
     await this.bind();
   }
@@ -427,8 +445,60 @@ export class Host {
     this.unsubscribe?.();
     this.autoNameAbort?.abort();
     this.autoNameAbort = undefined;
+    this.ui.cancelAll();
+    this.ui.clearTransientState();
     const s = this.session;
-    await s.bindExtensions({});
+    await s.bindExtensions({
+      uiContext: this.ui.createExtensionUIContext({
+        getThemes: () => (s.resourceLoader as any)?.getThemes?.()?.themes ?? [],
+      }),
+      mode: "rpc",
+      commandContextActions: {
+        waitForIdle: () => s.waitForIdle(),
+        newSession: async (options) => {
+          this.guard.cancelAll();
+          this.ui.cancelAll();
+          const r = await this.runtime.newSession(options);
+          if (!r.cancelled) {
+            this.guard.clearSession();
+            await this.bind();
+          }
+          return { cancelled: r.cancelled };
+        },
+        fork: async (entryId, forkOptions) => {
+          this.guard.cancelAll();
+          this.ui.cancelAll();
+          const r = await this.runtime.fork(entryId, forkOptions);
+          if (!r.cancelled) await this.bind();
+          return { cancelled: r.cancelled };
+        },
+        navigateTree: async (targetId, options) => {
+          const r = await s.navigateTree(targetId, options);
+          if (!r.cancelled) this.emit({ t: "reset", snapshot: this.snapshot() });
+          return { cancelled: r.cancelled };
+        },
+        switchSession: async (sessionPath, options) => {
+          this.guard.cancelAll();
+          this.ui.cancelAll();
+          const r = await this.runtime.switchSession(sessionPath, options);
+          if (!r.cancelled) {
+            this.guard.clearSession();
+            await this.bind();
+          }
+          return { cancelled: r.cancelled };
+        },
+        reload: async () => {
+          await s.reload();
+          this.pushState();
+        },
+      },
+      abortHandler: () => {
+        void this.abort();
+      },
+      onError: (err) => {
+        this.ui.recordError(err);
+      },
+    });
     // Keep the user's active tools and add pi's read-only search tools plus feature tools.
     const all = new Set(s.getAllTools().map((t: any) => t.name));
     const want = new Set([...s.getActiveToolNames(), ...DEFAULT_TOOLS, ...(this.opts.features?.resources?.(this).defaultTools ?? [])]);
@@ -619,7 +689,12 @@ export class Host {
       }
     }
     const messages = this.session.messages.map(wireMessage).filter(Boolean);
-    return { state: this.state(), messages, approvals: this.guard.pendingRequests().map((r) => ({ ...r })) };
+    return {
+      state: this.state(),
+      messages,
+      approvals: this.guard.pendingRequests().map((r) => ({ ...r })),
+      prompts: this.ui.pendingPrompts(),
+    };
   }
 
   // ---------------------------------------------------------------- commands
@@ -628,9 +703,9 @@ export class Host {
   async prompt(text: string, as?: "steer" | "followUp", rawImages?: unknown[]) {
     const s = this.session;
     const images = cleanImages(rawImages);
-    // Claude Code runs a skill as /name; pi spells it /skill:name.
+    // Claude Code runs a skill as /name; pi spells it /skill:name (unless an extension command claims it).
     const cmd = /^\/([^\s:/]+)/.exec(text)?.[1];
-    if (cmd && s.resourceLoader.getSkills().skills.some((k) => k.name === cmd)) text = "/skill:" + text.slice(1);
+    if (cmd && !s.extensionRunner?.getCommand?.(cmd) && s.resourceLoader.getSkills().skills.some((k) => k.name === cmd)) text = "/skill:" + text.slice(1);
     if (this.running || s.isStreaming || s.isCompacting) {
       if (as === "steer") return s.steer(text, images);
       return s.followUp(text, images);
@@ -667,6 +742,7 @@ export class Host {
 
   async abort() {
     this.guard.cancelAll();
+    this.ui.cancelAll();
     const s = this.session;
     if (s.isBashRunning) s.abortBash();
     const queued = s.clearQueue?.();
@@ -684,6 +760,7 @@ export class Host {
 
   async newSession() {
     this.guard.cancelAll();
+    this.ui.cancelAll();
     await this.runtime.newSession();
     this.guard.clearSession();
     await this.bind();
@@ -693,6 +770,7 @@ export class Host {
     const known = this.sessionFile(file);
     if (!known) throw new ApiError("not_found", "unknown session");
     this.guard.cancelAll();
+    this.ui.cancelAll();
     await this.runtime.switchSession(known);
     this.guard.clearSession();
     await this.bind();
@@ -705,6 +783,7 @@ export class Host {
   /** Branch the conversation from an earlier user message; returns its text for editing. */
   async fork(entryId: string) {
     this.guard.cancelAll();
+    this.ui.cancelAll();
     const r: any = await this.runtime.fork(entryId);
     await this.bind();
     return r?.selectedText ?? r?.editorText ?? "";
@@ -1067,6 +1146,7 @@ export class Host {
   async dispose() {
     this.autoNameAbort?.abort();
     this.guard.cancelAll();
+    this.ui.cancelAll();
     this.unsubscribe?.();
     await this.runtime.dispose();
     await this.core?.dispose().catch(() => {});

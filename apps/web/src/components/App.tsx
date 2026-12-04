@@ -110,11 +110,11 @@ export function App() {
       if (inLayer) return;
       if (e.key === "Escape") {
         const v = app.active?.getSnapshot();
-        if (v?.busy && !v.approvals.length) {
+        if (v?.busy && !v.approvals.length && !v.prompts.length) {
           e.preventDefault();
           return stop();
         }
-        if (!composer.isFocused()) {
+        if (!v?.prompts.length && !composer.isFocused()) {
           const a = document.activeElement;
           if (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) composer.focus({ soft: true });
         }
@@ -136,9 +136,9 @@ export function App() {
       // Type-to-focus: printable keystrokes anywhere outside an input/approval land straight in the composer.
       if (!mod && !e.altKey && e.key.length === 1 && e.key !== " ") {
         const a = document.activeElement as HTMLElement | null;
-        if (!a || (!/INPUT|TEXTAREA|SELECT/.test(a.tagName) && !a.isContentEditable)) {
+        if (!a || (!/INPUT|TEXTAREA|SELECT/.test(a.tagName) && !a.isContentEditable && !a.classList.contains("tui-screen"))) {
           const v = app.active?.getSnapshot();
-          if (!v?.approvals.length) composer.focus();
+          if (!v?.approvals.length && !v?.prompts.length) composer.focus();
         }
       }
     };

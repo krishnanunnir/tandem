@@ -104,6 +104,20 @@ export async function approve(id: string, action: "once" | "session" | "project"
   if (action === "project") toast("Saved for this project · manage in Settings → Permissions");
 }
 
+export function respondUi(id: string, response: { cancelled?: boolean; value?: string; confirmed?: boolean; answers?: string[] }) {
+  const ps = app.active;
+  ps?.removePrompt(id);
+  pcall("ui.respond", { id, ...response }).catch((e) => toast(e.message));
+}
+
+export function sendTuiInput(id: string, data: string) {
+  pcall("ui.tuiInput", { id, data }).catch(() => {});
+}
+
+export function resizeTui(id: string, cols: number, rows: number) {
+  pcall("ui.tuiResize", { id, cols, rows }).catch(() => {});
+}
+
 /** Session actions belong to the parent while a child session is open. A side session left idle is closed. */
 async function leaveChild() {
   const c = app.child(app.v.activeId);

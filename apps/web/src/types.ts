@@ -52,8 +52,48 @@ export interface State {
   interrupted?: boolean | { reason?: string } | null;
   /** Skills from ~/.claude/skills, the project's .claude/skills and pi's skill folders; run as /name. */
   skills?: { name: string; description: string; path: string; scope: "user" | "project"; userOnly?: boolean }[];
+  /** Slash commands registered by pi extensions and prompt templates; run as /name. */
+  commands?: ExtensionCommandInfo[];
+  /** Live non-blocking extension UI state (statuses, working message, widgets, title). */
+  ui?: ExtensionUiState;
+  /** Number of user/project/package extensions currently loaded. */
+  extensionCount?: number;
   /** Set when this is a live child session started by a parent session's agent. */
   child?: { parentId: string; title: string; reportBack?: boolean; side?: boolean };
+}
+
+export interface ExtensionCommandInfo {
+  name: string;
+  description: string;
+  source: "extension" | "prompt";
+}
+
+export interface AskUserQuestion {
+  text: string;
+  context?: string;
+  options?: string[];
+  multi?: boolean;
+}
+
+export type UiPromptReq =
+  | { id: string; kind: "select"; title: string; options: string[]; timeout?: number; createdAt: number }
+  | { id: string; kind: "confirm"; title: string; message: string; timeout?: number; createdAt: number }
+  | { id: string; kind: "input"; title: string; placeholder?: string; timeout?: number; createdAt: number }
+  | { id: string; kind: "editor"; title: string; prefill?: string; createdAt: number }
+  | { id: string; kind: "questions"; questions: AskUserQuestion[]; toolCallId?: string; createdAt: number }
+  | { id: string; kind: "custom"; title?: string; cols: number; rows: number; lines: string[]; createdAt: number };
+
+export interface UiWidget {
+  key: string;
+  lines: string[];
+  placement: "aboveEditor" | "belowEditor";
+}
+
+export interface ExtensionUiState {
+  statuses: Record<string, string>;
+  workingMessage: string | null;
+  widgets: UiWidget[];
+  title: string | null;
 }
 
 /** A live child session (children.list / "children" event). Its id works as a projectId. */
@@ -100,6 +140,7 @@ export interface Snapshot {
   state: State;
   messages: WireMessage[];
   approvals: ApprovalReq[];
+  prompts?: UiPromptReq[];
 }
 
 export interface SessionInfo {
