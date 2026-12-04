@@ -126,10 +126,12 @@ export function TextModal({ title, text, onClose }: { title: string; text: strin
 export interface ConfirmOptions {
   title: string;
   body?: string;
+  bullets?: string[];
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: "default" | "warn" | "danger";
   icon?: string;
+  holdToConfirm?: boolean;
 }
 
 /** In-app confirmation modal replacing native window.confirm() dialogs. */
@@ -150,9 +152,28 @@ export function askConfirm(input: ConfirmOptions | string): Promise<boolean> {
       resolve(v);
     };
     function ConfirmDialog() {
+      const [holding, setHolding] = useState(false);
+      const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+      const startHold = () => {
+        if (!opts.holdToConfirm) return done(true);
+        if (timer.current) return;
+        setHolding(true);
+        timer.current = setTimeout(() => {
+          timer.current = null;
+          done(true);
+        }, 620);
+      };
+      const stopHold = () => {
+        if (timer.current) {
+          clearTimeout(timer.current);
+          timer.current = null;
+        }
+        setHolding(false);
+      };
+      useEffect(() => () => stopHold(), []);
       return (
         <Modal onClose={() => done(false)} className={cx("confirm-modal", `t-${tone}`)} label={opts.title}>
-          <div className="confirm-body">
+          <div className="confirm-head">
             <span className={cx("confirm-ic", `t-${tone}`)}>
               <Icon name={icon} />
             </span>
@@ -161,18 +182,55 @@ export function askConfirm(input: ConfirmOptions | string): Promise<boolean> {
               {opts.body && <p>{opts.body}</p>}
             </div>
           </div>
+          {opts.bullets && opts.bullets.length > 0 && (
+            <ul className="confirm-list">
+              {opts.bullets.map((b) => (
+                <li key={b}>
+                  <span className="confirm-dot" />
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="confirm-foot">
             <button type="button" className="btn" autoFocus={tone === "danger"} onClick={() => done(false)}>
               {opts.cancelLabel ?? "Cancel"}
+              <span className="confirm-k mono">Esc</span>
             </button>
-            <button
-              type="button"
-              className={cx("btn", tone === "danger" ? "danger" : tone === "warn" ? "warn" : "primary")}
-              autoFocus={tone !== "danger"}
-              onClick={() => done(true)}
-            >
-              {opts.confirmLabel ?? "Continue"}
-            </button>
+            {opts.holdToConfirm ? (
+              <button
+                type="button"
+                className={cx("btn hold-confirm", tone === "danger" ? "danger-soft" : "primary", holding && "holding")}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  startHold();
+                }}
+                onPointerUp={stopHold}
+                onPointerCancel={stopHold}
+                onPointerLeave={stopHold}
+                onKeyDown={(e) => {
+                  if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+                    e.preventDefault();
+                    startHold();
+                  }
+                }}
+                onKeyUp={(e) => {
+                  if (e.key === "Enter" || e.key === " ") stopHold();
+                }}
+              >
+                <span className="hold-fill" aria-hidden="true" />
+                <span className="hold-txt">{holding ? "Keep holding…" : (opts.confirmLabel ?? "Hold to confirm")}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={cx("btn", tone === "danger" ? "danger" : tone === "warn" ? "warn" : "primary")}
+                autoFocus={tone !== "danger"}
+                onClick={() => done(true)}
+              >
+                {opts.confirmLabel ?? "Continue"}
+              </button>
+            )}
           </div>
         </Modal>
       );

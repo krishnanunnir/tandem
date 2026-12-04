@@ -10,11 +10,17 @@ import { openFolder } from "./Sidebar";
 
 export function confirmBypass(): Promise<boolean> {
   return askConfirm({
-    title: "Bypass permissions?",
-    body: "Every shell command and file edit will run automatically without asking. Use this only in a sandbox or throwaway checkout.",
-    confirmLabel: "Enable bypass",
+    title: "Bypass all permission checks?",
+    body: "Use this only in an isolated sandbox or throwaway checkout.",
+    bullets: [
+      "Shell commands run immediately without asking",
+      "File edits and deletions apply automatically",
+      "You can switch back anytime with Shift+Tab",
+    ],
+    confirmLabel: "Hold to enable bypass",
     tone: "danger",
     icon: "bolt",
+    holdToConfirm: true,
   });
 }
 
